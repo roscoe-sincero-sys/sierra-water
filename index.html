@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#132824">
+  <title>Sierra Water</title>
+  <style>
+    html,body,canvas{margin:0;width:100%;height:100%;display:block;overflow:hidden;background:#132824}
+    body{background:#132824 url('./willow.webp') center/cover no-repeat}
+    canvas{touch-action:none;cursor:grab;outline:none;opacity:0}
+    body[data-ready] canvas{opacity:1;transition:opacity .38s ease-in-out}
+    @media(prefers-reduced-motion:reduce){body[data-ready] canvas{transition:none}}
+    body[data-error]{background:#132824}
+    canvas:active{cursor:grabbing}
+    #error{color:#fff8e6;position:fixed;inset:35% 10% auto;text-align:center;font:18px/1.5 system-ui}
+  </style>
+</head>
+<body>
+  <canvas id="scene" tabindex="0" aria-label="Sierra water simulation. Drag to look around or tap the water to make ripples. Use 1–5 for cameras and WASD to steer."></canvas>
+  <div role="alert" id="error" hidden></div>
+  <script type="module" src="./demo.js"></script>
+</body>
+</html>

@@ -1,0 +1,204 @@
+{
+  "project": "rehan/sierra-water",
+  "version": "0.1.0",
+  "channel": "private",
+  "files": "dist",
+  "recipe": {
+    "block": {
+      "controls": [
+        {
+          "id": "scene",
+          "label": "View",
+          "type": "choice",
+          "default": "cove",
+          "options": [
+            {
+              "value": "cove",
+              "label": "Willow Cove"
+            },
+            {
+              "value": "inlet",
+              "label": "River mouth"
+            },
+            {
+              "value": "lake",
+              "label": "Mirror Lake"
+            },
+            {
+              "value": "kayak",
+              "label": "Kayak"
+            },
+            {
+              "value": "cruise",
+              "label": "Runabout"
+            }
+          ],
+          "essential": true
+        },
+        {
+          "id": "light",
+          "label": "Light",
+          "type": "choice",
+          "default": "morning",
+          "options": [
+            {
+              "value": "morning",
+              "label": "Morning"
+            },
+            {
+              "value": "noon",
+              "label": "Midday"
+            },
+            {
+              "value": "dusk",
+              "label": "Sunset"
+            }
+          ],
+          "essential": true
+        },
+        {
+          "id": "wind",
+          "label": "Wind",
+          "type": "number",
+          "min": 0,
+          "max": 150,
+          "step": 5,
+          "default": 50,
+          "unit": "%",
+          "essential": true
+        },
+        {
+          "id": "clarity",
+          "label": "Water clarity",
+          "type": "number",
+          "min": 40,
+          "max": 160,
+          "step": 5,
+          "default": 100,
+          "unit": "%",
+          "essential": true
+        },
+        {
+          "id": "flow",
+          "label": "River flow",
+          "type": "number",
+          "min": 24,
+          "max": 120,
+          "step": 3,
+          "default": 60,
+          "unit": "m³/s",
+          "essential": true
+        },
+        {
+          "id": "polar",
+          "label": "Polarizing filter",
+          "type": "toggle",
+          "default": false
+        }
+      ],
+      "presets": [
+        {
+          "id": "inlet",
+          "label": "Downriver",
+          "values": {
+            "scene": "inlet",
+            "light": "morning",
+            "wind": 55,
+            "clarity": 110,
+            "flow": 45,
+            "polar": false
+          }
+        },
+        {
+          "id": "paddle",
+          "label": "Glasswater",
+          "values": {
+            "scene": "kayak",
+            "light": "morning",
+            "wind": 25,
+            "clarity": 130,
+            "flow": 45,
+            "polar": false
+          }
+        },
+        {
+          "id": "sunset",
+          "label": "Evening run",
+          "values": {
+            "scene": "cruise",
+            "light": "dusk",
+            "wind": 85,
+            "clarity": 100,
+            "flow": 60,
+            "polar": false
+          }
+        },
+        {
+          "id": "shore",
+          "label": "Still cove",
+          "values": {
+            "scene": "cove",
+            "light": "morning",
+            "wind": 50,
+            "clarity": 100,
+            "flow": 60,
+            "polar": false
+          }
+        }
+      ],
+      "triggers": [
+        {
+          "id": "reset",
+          "label": "Recenter"
+        }
+      ]
+    },
+    "credits": [
+      {
+        "files": "terrain/dry_river_pebbles_*.webp",
+        "author": "Amal Kumar via Poly Haven",
+        "license": "CC0-1.0"
+      },
+      {
+        "files": "terrain/aerial_grass_rock_*.webp",
+        "author": "Rob Tuytel via Poly Haven",
+        "license": "CC0-1.0"
+      },
+      {
+        "files": "terrain/rock_boulder_dry_*.webp",
+        "author": "Dimitrios Savva and Rico Cilliers via Poly Haven",
+        "license": "CC0-1.0"
+      },
+      {
+        "files": "terrain/marble_cliff_05_*.webp",
+        "author": "Amal Kumar via Poly Haven",
+        "license": "CC0-1.0"
+      },
+      {
+        "files": "terrain/gravelly_sand_*.webp",
+        "author": "Dario Barresi via Poly Haven",
+        "license": "CC0-1.0"
+      },
+      {
+        "files": "assets/forest-*.webp",
+        "license": "CC-BY-4.0",
+        "author": "Rehan"
+      },
+      {
+        "files": "terrain/contact*.webp",
+        "license": "CC-BY-4.0",
+        "author": "Rehan"
+      },
+      {
+        "files": "terrain/froth.webp",
+        "license": "CC-BY-4.0",
+        "author": "Rehan"
+      },
+      {
+        "files": "willow.webp",
+        "license": "CC-BY-4.0",
+        "author": "Rehan"
+      }
+    ]
+  }
+}
