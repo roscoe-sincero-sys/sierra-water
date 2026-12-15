@@ -24,13 +24,22 @@ const nextTask=()=>new Promise(resolve=>setTimeout(resolve,0));
 // the host process its controls. Never block in a synchronous GPU wait.
 async function finishWarmFrame(gl){
   const fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
-  if(!fence)return;
+  if(!fence)return !gl.isContextLost();
+  // The browser may replace the context while a warm-up draw is in
+  // flight. A sync object is only valid on the context that issued it.
+  let lost=false;
+  const cancel=()=>{lost=true};
+  gl.canvas.addEventListener('webglcontextlost',cancel);
   gl.flush();
   try{
-    while(!gl.isContextLost()&&gl.clientWaitSync(fence,0,0)===gl.TIMEOUT_EXPIRED){
+    while(!lost&&!gl.isContextLost()&&gl.clientWaitSync(fence,0,0)===gl.TIMEOUT_EXPIRED){
       await new Promise(resolve=>setTimeout(resolve,16));
     }
-  }finally{gl.deleteSync(fence)}
+    return !lost&&!gl.isContextLost();
+  }finally{
+    gl.canvas.removeEventListener('webglcontextlost',cancel);
+    if(!lost&&!gl.isContextLost())gl.deleteSync(fence);
+  }
 }
 export const scenes=['cove','inlet','lake','kayak','cruise'];
 export const lights=['morning','noon','dusk'];
@@ -150,27 +159,44 @@ export async function createSierra(canvas,{progress=()=>{},worker=true,canDraw=(
   // working space as the water pass. A default-framebuffer warm-up
   // would compile a second, unused set of output transforms.
   place('cove');
-  const oldTarget=renderer.getRenderTarget();
-  try{
-    renderer.setRenderTarget(ctx.refraction);
-    for(const [group,fraction,label] of [
-      [ctx.landscape.group,.41,'Shading granite'],
-      [ctx.forest.group,.44,'Lighting the forest'],
-      [ctx.water.group,.47,'Compiling reflections']
-    ]){
-      await report(fraction,label);
-      await renderer.compileAsync(group,camera,ctx.scene);
+  // A GPU handoff can happen during texture decoding or any progress
+  // callback. Never allocate render targets on a lost context. Three
+  // replaces its GL property maps when the context comes back.
+  async function waitForGraphics(){
+    while(renderer.getContext().isContextLost()||!canDraw()){
+      await new Promise(resolve=>setTimeout(resolve,100));
     }
-  }finally{renderer.setRenderTarget(oldTarget)}
+  }
+  for(const [group,fraction,label] of [
+    [ctx.landscape.group,.41,'Shading granite'],
+    [ctx.forest.group,.44,'Lighting the forest'],
+    [ctx.water.group,.47,'Compiling reflections']
+  ]){
+    await report(fraction,label);
+    await waitForGraphics();
+    const oldTarget=renderer.getRenderTarget();
+    try{
+      renderer.setRenderTarget(ctx.refraction);
+      if(renderer.extensions.has('KHR_parallel_shader_compile')){
+        await renderer.compileAsync(group,camera,ctx.scene);
+      }else{
+        renderer.compile(group,camera,ctx.scene);
+      }
+    }finally{renderer.setRenderTarget(oldTarget)}
+  }
   // Warm the visible materials, both hulls and their reflected passes.
   // Leave the buffer on the mooring, with the water column already moving.
   for(const [name,n,label] of [['cove',.51,'Lighting the lake'],['kayak',.74,'Warming the paddle'],['inlet',.86,'Drawing the river'],['cove',.95,'Mooring the boat']]){
     await report(n,label);
-    while(!canDraw())await new Promise(resolve=>setTimeout(resolve,100));
-    place(name);
-    frame(.016);
-    await finishWarmFrame(renderer.getContext());
-    if(renderer.getContext().isContextLost())throw Error('WebGL context lost');
+    await waitForGraphics();
+    for(;;){
+      place(name);
+      frame(.016);
+      if(await finishWarmFrame(renderer.getContext()))break;
+      await waitForGraphics();
+      ctx.water.invalidate();
+      ctx.resize();
+    }
   }
   return {ctx,frame,set,ripple,get scene(){return scene},recenter(){place(scene)},
     get elapsed(){return time},
