@@ -62,7 +62,7 @@ function loadMaps(low,manager) {
   for (const [id, name] of Object.entries(names)) {
     for (const type of ['diff', 'nor_gl']) {
       if (low && type==='nor_gl' && (id==='fine'||id==='granite')) continue;
-      const key = `${name}_${type}.webp`;
+      const key = `${name}_${type}${low?"-small":""}.webp`;
       const tex = loader.load(globalThis.sierraMaps?.[key] ?? `./terrain/${key}`);
       if (type === 'diff') tex.colorSpace = THREE.SRGBColorSpace;
       tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
@@ -342,6 +342,23 @@ const groundShader = /*glsl*/`
   // narrow contact edge moves instantly with a rising surge.
   float grainEdge=scallops.g-.48;
   float film=1.-smoothstep(.025,.246,vSite.x+.077*grainEdge);
+  #ifdef RESERVOIR
+  if(vMarks.x<0. && vSite.x<0.){
+    // Retain damp sediment on the newly exposed floor while the
+    // immediate film follows the moving shoreline. Mineral bands are
+    // fixed to the bed. Only saturation travels with the water.
+    float lamina=4.16*(vSite.x+.59*patches.r+.36*scallops.b)+2.6*vSite.w;
+    float layers=.48+.29*sin(lamina)+.21*sin(lamina*2.27+5.*patches.b);
+    float strand=smoothstep(-.08,.18,height)*(1.-smoothstep(0.,.52,vSite.x));
+    float bank=smoothstep(.025,.37,1.-up.y);
+    float grit=smoothstep(.25,.69,patches.g+.18*scallops.b+.12*vSite.w);
+    vec3 sand=mix(vec3(.21,.132,.075),vec3(.38,.286,.178),grit);
+    vec3 bar=mix(sand,vec3(.19,.163,.14)*(.84+.32*layers)*(.72+.61*patches.g),bank);
+    color=mix(color,bar*(.5+gray(smallStones)*2.15+.18*scallops.r),.47*strand);
+    film=(1.-smoothstep(.05,.53,height+.12*grainEdge))*.82+
+         .18*(1.-smoothstep(.14,4.5,height+.52*vSite.w));
+  }
+  #endif
   if(vMarks.x>0.){
     float edgeFilm=1.-smoothstep(.006,.076,height+.034*grainEdge);
     film=max(film,edgeFilm*smoothstep(.0,.03,vMarks.x));
@@ -697,6 +714,7 @@ function stratifiedMaterial(maps, kind, low) {
   const spray=kind==='boulder'&&!low;
   mat.defines={};
   if (bed) mat.defines.RIVERBED=1;
+  if(maps.lakeDrop&&!peak)mat.defines.RESERVOIR=1;
   if (low) mat.defines.LIGHT_TERRAIN=1;
   mat.customProgramCacheKey = ()=>'sierra.terrain.'+kind;
   mat.onBeforeCompile = shader => {
@@ -704,6 +722,9 @@ function stratifiedMaterial(maps, kind, low) {
     softenSun(shader,maps.sunlightDepth);
     shader.vertexShader = common + (peak?'':bankVertex) + `
       attribute vec4 site;
+      #ifdef RESERVOIR
+        uniform float lakeDrop;
+      #endif
       #ifdef RIVERBED
         attribute vec4 grain;
       #endif
@@ -721,6 +742,9 @@ function stratifiedMaterial(maps, kind, low) {
       #endif
       vMarks = vec2(0.);
       ${peak?'':'if(banksWet) vMarks=bankStage(transformed.z);'}
+      #ifdef RESERVOIR
+        vMarks.x-=lakeDrop*smoothstep(164.,191.,transformed.z);
+      #endif
       vLandPos = transformed;
       vSurface = normal;`);
     shader.fragmentShader = common + mapping + (spray?rockFilmGLSL:'') + shader.fragmentShader
@@ -1039,7 +1063,8 @@ function makeBed(sim, low) {
       }
       const edge=(shelf?abs(x-x0):distance)-radius;
       const swash=(1.-smooth(.08,.9,abs(edge)))*(.049*noise(x*2.41,z*1.6)+.029*noise(x*.67,z*.72));
-      const y=terrainHeight(x,z,edge)+swash;
+      const base=terrainHeight(x,z,edge)+swash;
+      const y=sim.reservoir?sim.reservoir.bed(x,z,base):base;
       const k=positions.length/3;
       // Precompute the four cell weights once. Vertex positions in (u,z)
       // never change, and morphing only needs the four sediment channels.
@@ -1114,7 +1139,7 @@ function makeBed(sim, low) {
   return {geo,tiles,layout,refresh};
 }
 
-function makeIslets(group,material) {
+function makeIslets(group,material,bedAt) {
   const patches=[];
   const vertices=[],indices=[],site=[],grain=[];
   for(const [cx,cz,rx,rz] of islets) {
@@ -1123,7 +1148,17 @@ function makeIslets(group,material) {
     for(let j=0;j<=m;j++)for(let i=0;i<=n;i++) {
       const x=cx+rx*3.35*(i/n-.5), z=cz+rz*3.35*(j/m-.5);
       const outer=1.-smooth(1.37,1.63,Math.max(abs((x-cx)/rx),abs((z-cz)/rz)));
-      const h=(isletHeight(x,z)+3)*outer-3;
+      const crest=isletHeight(x,z);
+      let h=(crest+3)*outer-3;
+      if(bedAt){
+        // Blend the flanks into the real triangulated bed. A fixed deep
+        // skirt exposes the rectangular grid when the waterline falls.
+        const u=(x-cx)/rx,v=(z-cz)/rz;
+        const toe=Math.hypot(u,v)+.11*noise(.2*x,.31*z);
+        const slope=smooth(.91,1.56,toe);
+        const floor=bedAt(x,z)-level(z)-.37;
+        h=crest+(floor-crest)*slope;
+      }
       const k=vertices.length/3;
       vertices.push(x,level(z)+h,z);
       site.push(h,h*2,.85,noise(x*.3,z*.3));
@@ -1317,7 +1352,7 @@ function fallsRoof(batches){
   };
 }
 
-function makeBoulders(group, material, low, surfaceAt, grain, sortGranite, contacts) {
+function makeBoulders(group, material, low, surfaceAt, grain, sortGranite, contacts,deep=false) {
   const random=rand(3381);
   const shapes=[0,1,2,3,4,5].map(ico);
   const obstacles=[],apron=[];
@@ -1402,6 +1437,8 @@ function makeBoulders(group, material, low, surfaceAt, grain, sortGranite, conta
     const worn=inlet||(flute&&y+ry>level(z)+.12);
     if(worn)rounded=1.97+.29*tint;
     if(pebble)y=seat-.34*ry;
+    if(deep&&z>181&&z<257&&!till&&!scree&&y+ry<level(z)+.03)
+      y=min(y,surfaceAt(x,z)-.18*ry);
     for(const [a,b,c] of form.points) {
       let d=1/pow(pow(abs(a),rounded)+pow(abs(b),rounded)+pow(abs(c),rounded),1/rounded);
       const block=noise(3.7*(a+b)+phase,5.4*c);
@@ -1429,7 +1466,7 @@ function makeBoulders(group, material, low, surfaceAt, grain, sortGranite, conta
         wx+=(x-wx)*taper;
         wz+=(z-wz)*taper;
       }
-      const base=scree||till||shingle||inlet||cutStone?surfaceAt(wx,wz):ground(wx,wz);
+      const base=scree||till||shingle||inlet||cutStone||(deep&&wz>181&&wz<301)?surfaceAt(wx,wz):ground(wx,wz);
       const foundation=sy<0 && !chip && !cutStone ? max(0,y-ry-base+.43) : 0;
       // Rockfall partly embeds in the slope. Keep a fractured upper edge
       // but let the downhill face follow the actual inclination of the bed.
@@ -2204,13 +2241,17 @@ export function createLandscape(ctx,sortGranite=true) {
   const moisture=bankMoisture(sim,maps);
   const coating=low?null:rockFilm(sim,maps);
   const bed=makeBed(sim,low);
+  if(sim.reservoir){
+    maps.lakeDrop=sim.reservoir.drop;
+    sim.reservoir.attach(bed.geo);
+  }
   const bedMaterial=stratifiedMaterial(maps,'bed',low);
   // Only the central drop exposes an entire cliff from the back. Its
   // silhouette must close the gap between the two rock walls in the
   // cached sun depth, or direct light shines straight through the sill.
   drawTiles(group,bed.geo,bed.tiles.values(),bedMaterial,
     'Mobile channel bed and riparian terraces',true,bed.tiles.get(bedTile(LIP,0)),bed.layout);
-  const islandAt=makeIslets(group,bedMaterial);
+  const islandAt=makeIslets(group,bedMaterial,sim.reservoir&&terrainSampler(bed.geo));
   bed.tiles.clear();bed.layout.widths.clear();
   const pool=poolBed(sim,low,terrainSampler(bed.geo));
   maps.poolContacts={value:pool.texture};
@@ -2222,7 +2263,7 @@ export function createLandscape(ctx,sortGranite=true) {
   const refreshPool=bindGravel(shingle,pool.anchors,bed.geo.attributes.grain);
   const poolFloor=pool.floor;
   const {refreshGravel,ledgeAt,sillDepth}=makeBoulders(group,stratifiedMaterial(maps,'boulder',low),low,
-    terrainSampler(bed.geo),bed.geo.attributes.grain,sortGranite,maps.inletContacts.bank);
+    terrainSampler(bed.geo),bed.geo.attributes.grain,sortGranite,maps.inletContacts.bank,!!sim.reservoir);
   makeDriftwood(group,stratifiedMaterial(maps,'wood',low),terrainSampler(bed.geo),low);
   const alpine=stratifiedMaterial(maps,'peak',low);
   makeMassifs(group,alpine,low);

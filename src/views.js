@@ -161,17 +161,17 @@ export function createNavigation(ctx,canvas) {
     api.free=true;
     ctx.invalidate();
   }
-  const blocked=()=>ctx.study?.active||ctx.tour?.active||ctx.game?.active||document.querySelector('dialog[open]');
+  const blocked=()=>ctx.feature?.active||ctx.study?.active||ctx.tour?.active||ctx.game?.active||document.querySelector('dialog[open]');
   function clear(){keys.clear();touch.clear();steer.clear();orbit=null;pan.set(0,0,0);}
   window.addEventListener('blur',clear);
   window.addEventListener('keydown',e=>{
-    if(ctx.study?.active||e.ctrlKey||e.metaKey||e.altKey||e.target.matches('input,select,textarea'))return;
+    if(ctx.feature?.active||ctx.study?.active||e.ctrlKey||e.metaKey||e.altKey||e.target.matches('input,select,textarea'))return;
     keys.add(e.key.toLowerCase());
   });
   window.addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));
   canvas.addEventListener('pointerdown',e=>{
     if(blocked()) return;
-    document.activeElement?.blur();
+    canvas.focus({preventScroll:true});
     canvas.setPointerCapture(e.pointerId);
     touch.set(e.pointerId,new T.Vector2(e.clientX,e.clientY));
     orbit={button:e.button};

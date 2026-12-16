@@ -55,7 +55,12 @@ export function createStage(canvas,renderer) {
   const transientDepth=[gl.DEPTH_ATTACHMENT];
   const software=debug && /swiftshader|llvmpipe|software/i.test(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL));
   const compact=matchMedia('(max-width: 650px), (pointer: coarse) and (max-height: 650px)').matches;
-  const low=(window.patch?.quality==="low"||window.patch?.quality==="medium") || query.has('low') || (!query.has('high') && (software || navigator.hardwareConcurrency<=4 || compact));
+  // iPads and high-DPR phones can report many CPU cores but share the
+  // GPU's memory with the page hosting this demo and its video player.
+  const constrained=compact||navigator.maxTouchPoints>1||navigator.hardwareConcurrency<=4||
+    (navigator.deviceMemory||8)<=4||renderer.capabilities.maxTextureSize<8192||
+    !renderer.extensions.has('EXT_color_buffer_float');
+  const low=(window.patch?.quality==="low"||window.patch?.quality==="medium") || query.has('low') || (!query.has('high') && (software || constrained));
   const lens=createLens(renderer,low);
   const scene=new T.Scene();
   const camera=new T.PerspectiveCamera(54,1,.12,1400);
@@ -76,7 +81,7 @@ export function createStage(canvas,renderer) {
   sun.castShadow=true;
   Object.assign(sun.shadow.camera,{near:8,far:310,left:-76,right:76,top:76,bottom:-76});
   sun.shadow.camera.updateProjectionMatrix();
-  sun.shadow.mapSize.setScalar(low?2048:4096);
+  sun.shadow.mapSize.setScalar(software||low?1024:query.has("high")?4096:2048);
   const sunDepth=createSunDepth(sun,renderer.capabilities.maxTextureSize,renderer);
   sun.shadow.bias=-.00016;
   sun.shadow.normalBias=.095;
@@ -93,7 +98,7 @@ export function createStage(canvas,renderer) {
   reflection.vessel=vessel.texture;
   reflection.matrix=new T.Matrix4();
   reflection.fromTexture=new T.Matrix4();
-  const refraction=renderTarget(renderer,1280,720,{type,depthTexture:new T.DepthTexture(1280,720,T.UnsignedIntType),samples:low?0:2});
+  const refraction=renderTarget(renderer,1280,720,{type,depthTexture:new T.DepthTexture(1280,720,T.UnsignedIntType),samples:low||!query.has("high")?0:2});
 
   const terrainScale=refraction.terrainScale={value:1};
   // The terrain pass doubles as the underwater background. Restore its depth
@@ -141,7 +146,7 @@ export function createStage(canvas,renderer) {
   function resize() {
     const w=Math.max(2,canvas.clientWidth), h=Math.max(2,canvas.clientHeight);
     const full=adaptive&&!query.has('high')?2073600:3200000;
-    const pixels=query.has('fixed')?3200000:software?235000:moving&&low?900000:low?1380000:full;
+    const pixels=query.has('fixed')?3200000:software?195000:low?680000:full;
     const hostLimit=window.patch?.quality==="low" ? .75 : window.patch?.quality==="medium" ? 1 : 2;
     const ratio=scale*Math.min(hostLimit,devicePixelRatio,Math.sqrt(pixels/Math.max(1,w*h)));
     camera.aspect=w/h;
@@ -149,7 +154,7 @@ export function createStage(canvas,renderer) {
     renderer.setSize(Math.round(w*ratio),Math.round(h*ratio),false);
     // At lower adaptive resolutions, reuse the existing resize to remove
     // the extra terrain samples and shrink the mirror. The grid is unchanged.
-    const samples=low||scale<.94||underway?0:2;
+    const samples=low||!query.has("high")||scale<.94||underway?0:2;
     if(refraction.samples!==samples){
       refraction.dispose();
       refraction.samples=samples;
@@ -160,7 +165,7 @@ export function createStage(canvas,renderer) {
     refraction.setSize(canvas.width,canvas.height+extra);
     terrainScale.value=extra?canvas.height/refraction.height:1;
     lens.resize(canvas.width,canvas.height);
-    const mirrorScale=(moving&&low) || scale<.88 ? .38 : .55;
+    const mirrorScale=low || scale<.88 ? .38 : .55;
     reflection.setSize(Math.ceil(canvas.width*mirrorScale),Math.ceil(canvas.height*mirrorScale));
     if(!low)vessel.setSize(Math.ceil(canvas.width*.329),Math.ceil(canvas.height*.329));
     sinceResize=pressure=0;
@@ -168,6 +173,10 @@ export function createStage(canvas,renderer) {
   }
   resize();
   window.addEventListener('resize',resize);
+  function detach(){
+    window.removeEventListener('resize',resize);
+    window.patch?.removeEventListener?.('qualitychange',resize);
+  }
   window.patch?.addEventListener?.('qualitychange',resize);
   function invalidate(shadows=false){dirty=true;if(shadows)shadowZ=Infinity;}
   function draw(ctx,t) {
@@ -323,5 +332,5 @@ export function createStage(canvas,renderer) {
     }
     landscape.group.visible=forest.group.visible=sky.visible=true;
   }
-  return {renderer,camera,scene,sunDepth,low,advanced:!low&&type===T.HalfFloatType,software,sunDir,sunWater,reflection,refraction,draw,invalidate,resize,measure};
+  return {renderer,detach,camera,scene,sunDepth,low,advanced:!low&&type===T.HalfFloatType,software,sunDir,sunWater,reflection,refraction,draw,invalidate,resize,measure};
 }

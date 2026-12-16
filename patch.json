@@ -1,6 +1,6 @@
 {
   "project": "rehan/sierra-water",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "channel": "public",
   "files": "dist",
   "recipe": {
@@ -8,29 +8,37 @@
       "controls": [
         {
           "id": "scene",
-          "label": "View",
+          "label": "Activity",
           "type": "choice",
           "default": "cove",
           "options": [
             {
               "value": "cove",
-              "label": "Willow Cove"
-            },
-            {
-              "value": "inlet",
-              "label": "River mouth"
-            },
-            {
-              "value": "lake",
-              "label": "Mirror Lake"
-            },
-            {
-              "value": "kayak",
-              "label": "Kayak"
+              "label": "Moored at Willow Cove"
             },
             {
               "value": "cruise",
-              "label": "Runabout"
+              "label": "Drive the boat"
+            },
+            {
+              "value": "kayak",
+              "label": "Paddle a kayak"
+            },
+            {
+              "value": "drain",
+              "label": "Drain the lake"
+            },
+            {
+              "value": "race",
+              "label": "Paper boat race"
+            },
+            {
+              "value": "lake",
+              "label": "Explore Mirror Lake"
+            },
+            {
+              "value": "inlet",
+              "label": "Explore the river"
             }
           ],
           "essential": true
@@ -80,14 +88,14 @@
         },
         {
           "id": "flow",
-          "label": "River flow",
+          "label": "River discharge",
           "type": "number",
           "min": 24,
           "max": 120,
           "step": 3,
           "default": 60,
           "unit": "m³/s",
-          "essential": true
+          "essential": false
         },
         {
           "id": "polar",
@@ -98,32 +106,32 @@
       ],
       "presets": [
         {
-          "id": "inlet",
-          "label": "Downriver",
+          "id": "drain",
+          "label": "Drain the lake",
           "values": {
-            "scene": "inlet",
+            "scene": "drain",
             "light": "morning",
-            "wind": 55,
-            "clarity": 110,
-            "flow": 45,
+            "wind": 50,
+            "clarity": 80,
+            "flow": 48,
             "polar": false
           }
         },
         {
-          "id": "paddle",
-          "label": "Glasswater",
+          "id": "race",
+          "label": "Race 1,000 boats",
           "values": {
-            "scene": "kayak",
+            "scene": "race",
             "light": "morning",
-            "wind": 25,
-            "clarity": 130,
-            "flow": 45,
+            "wind": 30,
+            "clarity": 115,
+            "flow": 30,
             "polar": false
           }
         },
         {
           "id": "sunset",
-          "label": "Evening run",
+          "label": "Drive at sunset",
           "values": {
             "scene": "cruise",
             "light": "dusk",
@@ -134,8 +142,32 @@
           }
         },
         {
+          "id": "paddle",
+          "label": "Paddle a kayak",
+          "values": {
+            "scene": "kayak",
+            "light": "morning",
+            "wind": 25,
+            "clarity": 130,
+            "flow": 45,
+            "polar": false
+          }
+        },
+        {
+          "id": "inlet",
+          "label": "River mouth",
+          "values": {
+            "scene": "inlet",
+            "light": "morning",
+            "wind": 55,
+            "clarity": 110,
+            "flow": 45,
+            "polar": false
+          }
+        },
+        {
           "id": "shore",
-          "label": "Still cove",
+          "label": "Willow Cove",
           "values": {
             "scene": "cove",
             "light": "morning",
@@ -149,7 +181,7 @@
       "triggers": [
         {
           "id": "reset",
-          "label": "Recenter"
+          "label": "Restart activity"
         }
       ]
     },
@@ -198,6 +230,11 @@
         "files": "willow.webp",
         "license": "CC-BY-4.0",
         "author": "Rehan"
+      },
+      {
+        "files": "assets/lake-sounds-*.mp3",
+        "license": "CC0-1.0",
+        "author": "CHallSmith and SoundsLikeYukon via Freesound"
       }
     ]
   }

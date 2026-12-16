@@ -1,3 +1,4 @@
+import {createLakeAudio} from './lake-audio.js'
 import { ZMIN, ZMAX, LIP, width, center, level, clamp, smooth, noise, rand, rocks } from './world.js'
 import { fallImpacts } from './landings.js'
 import { poolGrid } from './plunge.js'
@@ -5,7 +6,7 @@ import { poolWeight } from './pool-reach.js'
 
 const TAU = 2 * Math.PI, immersedCutoff = 3200
 
-// The sound field is assembled from short, independent mono sources. No external recordings.
+// The procedural sound field shares a bus with the local CC0 lake and paddle recordings.
 // Sustained layers use unit RMS. One-shot impacts are peak normalized.
 function makeBuffer(ac, seconds, fill, rate = ac.sampleRate, transient = false) {
   const buffer = ac.createBuffer(1, Math.round(rate * seconds), rate)
@@ -238,10 +239,11 @@ export function createAudio(ctx) {
   let immersed = false, lastSide = 0, bladePan = 0, nextCatch = 0
   const random = rand(496239)
   const field = [], sample = {}
+  let lakeVoice, previousWet = 0
   const splashes = {}, craft = {}
   const weather = []
   const banks = new Map()
-  const waterline = z => sim.surging || sim.flood?.active
+  const waterline = z => sim.reservoir ? level(z) + sim.reservoir.offsetAt(z) : sim.surging || sim.flood?.active
     ? level(z)+(sim.stage?.(z) ?? sim.rise?.(z) ?? 0) : level(z)
   const flowAt = (base,z) => Math.sqrt(Math.max(0,base+(sim.extra?.(z)??0)/60))
 
@@ -362,8 +364,10 @@ export function createAudio(ctx) {
     const { distance, pan } = locate(x, waterline(z), z)
     const scale = Math.sqrt(size), travel = Math.min(.2, distance / 343)
     const gain = .208 * scale / Math.hypot(1, distance / 8)
-    hit('splash', gain, pan, .83 / scale, travel)
-    hit('drops', .42 * gain, pan, 1.08 / scale, travel + .32 * scale)
+    if (!lakeVoice.stone(pan,gain/.197,travel)) {
+      hit('splash', .59*gain, pan, .83 / scale, travel)
+      hit('drops', .24 * gain, pan, 1.08 / scale, travel + .32 * scale)
+    }
     nextStone = ac.currentTime + .088
   }
 
@@ -372,6 +376,7 @@ export function createAudio(ctx) {
     if (!Audio) return false
     ac = new Audio()
     output()
+    lakeVoice = createLakeAudio(ac,bus)
     const rumble = band(ac, random, 70, 375)
     const rush = band(ac, random, 108, 1140)
     const foam = band(ac, random, 900, 3300, .75)
@@ -399,13 +404,11 @@ export function createAudio(ctx) {
       emitter(trees, 'canopy', side, -3, .0085, 2000)
       weather.push({ side, patter: layer(patter, 8800), spray: layer(foam, 6100) })
     }
-    craft.paddle = layer(rush, 3050)
-    craft.bubbles = layer(gurgle, 6800)
     craft.exhaust = layer(engine.exhaust, 1150, true)
     craft.intake = layer(engine.induction, 2250, true)
     craft.prop = layer(rush, 2100)
     craft.cavitation = layer(gurgle, 4100)
-    craft.cavitation.wetSend = craft.bubbles.wetSend = true
+    craft.cavitation.wetSend = true
     craft.port = layer(foam, 6500)
     craft.starboard = layer(foam, 6500)
 
@@ -426,6 +429,11 @@ export function createAudio(ctx) {
     enabled = !!on
     if (!ac) return false
     clearTimeout(suspendTimer)
+    if (!on) {
+      lakeVoice.release(0,true)
+      immersed = false
+      previousWet = nextCatch = 0
+    }
     if (on) {
       ac.resume().catch(() => {})
       last = -1
@@ -465,6 +473,12 @@ export function createAudio(ctx) {
 
   function environment(now, storm, lake) {
     const p = camera.position, wind = params.wind ?? 1
+    const shore = smooth(126, 168, p.z)
+    const height = Math.max(0, p.y - waterline(p.z))
+    const sheltered = (ctx.game?.active && !ctx.game.launch) ? .78 : 1
+    const dist = 1 / Math.hypot(1, height / 8)
+    lakeVoice.ambienceLevel((.028 + .107 * shore) * (.74 + wind * .45) * dist * sheltered)
+    const soft = lakeVoice.recorded && !below ? 1 - .67 * shore : 1
     const base = params.flow ?? 1, steady = Math.sqrt(base)
     const surging = sim.flood?.active
     const atLip = surging ? flowAt(base,LIP) : steady
@@ -534,7 +548,7 @@ export function createAudio(ctx) {
       // left/right offset. A world emitter must swap ears on a half turn.
       const bearing = trees ? .9 * pan : falls ? pan * (.62 + .56 * Math.abs(v.spread))
         : direct + v.spread * (1 - Math.abs(direct))
-      mix(v, v.volume * attenuation * intensity, bearing, cutoff, rate, below && v.wetSend ? .049 : .155)
+      mix(v, v.volume * attenuation * intensity * (trees ? 1 : soft), bearing, cutoff, rate, below && v.wetSend ? .049 : .155)
     }
     for (const w of weather) {
       const gust = .95 + .12 * Math.sin(now * .84 + w.side * .65) + .065 * Math.sin(now * 2.31)
@@ -553,6 +567,12 @@ export function createAudio(ctx) {
 
   function ripples(now, lake, storm) {
     const p = camera.position, key = Math.floor(p.z / 14)
+    // A real wavelet already has a turbulent tail. Avoid firing extra
+    // synthetic impact transients at the same quiet lake shoreline.
+    if (lakeVoice.recorded && p.z>152 && !below && storm<.3) {
+      nextRipple = now + .34
+      return
+    }
     let nearest, best = 0
     // Randomize the active side of the boulder and weight selection by
     // apparent size. Upstream eddies dominate only while passing close.
@@ -602,7 +622,7 @@ export function createAudio(ctx) {
 
   function vehicle(now) {
     const game = ctx.game, live = game?.active && !game.finished && !params.paused
-    const driving = live && game.launch, paddling = live && !game.launch
+    const driving = live && game.launch && !game.moored, paddling = live && !game.launch
     const speed = live ? Math.max(0, game.speed ?? 3.6) : 0
     const throttle = driving ? clamp(game.throttle ?? 0, 0, 1) : 0
     const blade = game?.blade
@@ -614,20 +634,24 @@ export function createAudio(ctx) {
       locate(blade.x, blade.y, blade.z) : { pan: .27 * swing, distance: 4 }
     const pan = clamp(tip.pan * 1.89, -.88, .88)
     const close = 1 / Math.hypot(1, Math.max(0, tip.distance - 3.5) / 6)
-    if (paddling && wet > .12 && (!immersed || side !== lastSide) && now >= nextCatch) {
-      hit('splash', close * (.099 + .008 * speed), pan, .84 + random() * .26)
-      nextCatch = now + .24
+    // Hysteresis follows actual blade immersion. A missed frame can
+    // cross from one side directly to the other without a dry sample.
+    if (immersed && (!paddling || wet < .045 || side !== lastSide)) {
+      lakeVoice.release(bladePan,!paddling)
+      immersed = false
+    }
+    if (paddling && wet > .12 && !immersed && now >= nextCatch) {
+      const entry = clamp(2.8 * (wet-previousWet),0,1)
+      lakeVoice.catchBlade(pan,close,speed,entry)
+      nextCatch = now + .23
       immersed = true
       lastSide = side
     }
-    if (immersed && wet < .045) {
-      if (paddling) hit('drops', close * (.035 + .019 * random()), bladePan, 1.12)
-      immersed = false
+    if (immersed) {
+      bladePan = pan
+      lakeVoice.pull(pan)
     }
-    if (wet > .1) bladePan = pan
-    const pull = close * Math.sqrt(wet)
-    mix(craft.paddle, .028 * pull, pan, 2300 + wet * 830, 1.34 - wet * .54, .04)
-    mix(craft.bubbles, .019 * pull, pan, 5700, 1.19 - wet * .35, .054)
+    previousWet = wet
 
     const boat = game?.boat, position = live && boat?.position
     const yaw = boat?.rotation?.y ?? 0, fx = Math.sin(yaw), fz = Math.cos(yaw)
@@ -647,12 +671,12 @@ export function createAudio(ctx) {
     // attenuating the airborne exhaust and wash behind the listener.
     const screen = !driving || below ? 0 : .48 * stern.rear + (game.deck ? .16 : 0)
     const bass = load * proximity
-    mix(craft.exhaust, .068 * bass * (1 - .18 * screen), stern.pan,
+    mix(craft.exhaust, .044 * bass * (1 - .18 * screen), stern.pan,
       (720 + 1260 * throttle) * (1 - screen), rate, .103)
-    mix(craft.intake, .016 * bass * (.44 + throttle), contact(.12, 0).pan, 1320 + 2270 * throttle, rate, .103)
+    mix(craft.intake, .011 * bass * (.44 + throttle), contact(.12, 0).pan, 1320 + 2270 * throttle, rate, .103)
     // Prop aeration responds to torque sooner than the hull accelerates.
     const wash = driving ? proximity * (.09 + .64 * throttle + .3 * slip + .29 * advance) : 0
-    mix(craft.prop, .035 * wash * (1 - .49 * screen), stern.pan,
+    mix(craft.prop, .021 * wash * (1 - .49 * screen), stern.pan,
       (1450 + advance * 2020) * (1 - screen), .66 + throttle * .35)
     let aeration = wash
     if (driving && below) {
@@ -686,7 +710,7 @@ export function createAudio(ctx) {
       previous.motor = driving
     }
     const beam = driving ? .85 : .43
-    const glide = proximity * Math.min(1, speed / (driving ? 10.5 : 5)) * (driving ? .026 : .0098)
+    const glide = proximity * Math.min(1, speed / (driving ? 10.5 : 5)) * (driving ? .018 : .0036)
     const impact = paddling ? game.bowImpact ?? 0 : 0
     const heel = clamp(-2.57 * (boat?.rotation?.z ?? 0), -.57, .57)
     let strike = 0, across = 0
@@ -712,7 +736,7 @@ export function createAudio(ctx) {
         hit('splash', proximity * (.045 + .085 * impact), where.pan, .71)
         nextBow = now + .22
       }
-    } else if (strike > .34 && speed > 1.4 && now >= nextBow) {
+    } else if (strike > .34 && speed > 1.4 && now >= nextBow && (driving || !lakeVoice.recorded)) {
       const where = contact(driving ? .8 : .93, across)
       hit('lap', glide * (1.08 + 3.52 * strike), where.pan * 1.34, .78 + advance * .24)
       nextBow = now + .19
@@ -749,5 +773,5 @@ export function createAudio(ctx) {
     }
     if (now >= nextRipple) ripples(now, lake, storm)
   }
-  return { setEnabled, update, splash }
+  return { setEnabled, update, splash, get ready(){return lakeVoice?.ready}, get recorded(){return !!lakeVoice?.recorded} }
 }

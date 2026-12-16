@@ -7,6 +7,7 @@ import { center, width, ground, rocks, noise, rand, smooth, level, ZMIN, ZMAX, i
 import { terrainSampler, isletHeight, ridgeFogVertex } from './landscape.js'
 
 const { cos, sin, PI, abs, floor } = Math
+const smallAtlas = new URL('./forest-small.webp', import.meta.url).href
 const atlasURL = new URL('./forest.webp', import.meta.url).href
 // Crown outlines of the six distant-tree textures, in height/width pairs.
 // Tapering their support meshes avoids shading the empty top corners.
@@ -452,7 +453,7 @@ class Patch {
 }
 
 function canopyMaterial(renderer, elapsed, low, sunDepth, blades=false,manager) {
-  const map = blades?null:new THREE.TextureLoader(manager).load(atlasURL, () => {
+  const map = blades?null:new THREE.TextureLoader(manager).load(low?smallAtlas:atlasURL, () => {
     // Only the first loaded frame needs to refresh static needle shadows.
     renderer.shadowMap.needsUpdate = true
   })

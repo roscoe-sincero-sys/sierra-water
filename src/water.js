@@ -335,6 +335,9 @@ const vertexShader = shared + /* glsl */`
   ${rollerReliefGLSL}
   ${impactGLSL}
   uniform sampler2D riverStage,wakeMap;
+  #ifdef RESERVOIR
+    uniform float lakeDrop;
+  #endif
   uniform bool rising,rapidCamera;
   ${bankGLSL}
   attribute vec4 profile;
@@ -538,6 +541,10 @@ const vertexShader = shared + /* glsl */`
         vPlane=normalize(vPlane);
       }
     }
+    #ifdef RESERVOIR
+      stage.x-=lakeDrop*smoothstep(164.,191.,position.z);
+      world.y-=lakeDrop*smoothstep(164.,191.,position.z);
+    #endif
     vWorld = world;
     float exposure=z>135.?mix(profile.y,sectionData.x,headSea):profile.y;
     // The waterfall occupies negative z. Reuse its cross-stream varying
@@ -1651,10 +1658,14 @@ export function createWater(ctx) {
   });
   // Sample the same filtered depth attachment as trees and granite. On
   // High four bilinear comparisons reproduce the software PCF kernel.
+  if(sim.reservoir){
+    uniforms.lakeDrop=sim.reservoir.drop;
+    material.defines.RESERVOIR=1;
+  }
   softenSun(material,ctx.sunDepth,low,true);
   const columns = low ? 58 : 144;
   // Maximum travel from the bounded orbital term in the vertex shader.
-  const reaches = createReachCuller(camera,renderer.domElement,aeration?maxRollerShift:0);
+  const reaches = createReachCuller(camera,renderer.domElement,aeration?maxRollerShift:0,sim.reservoir?.limit);
   const refine=shoal?wakeDetail(group,material):null;
   let sheet,rapidBed,rapid;
   const step=low?1.38:1;

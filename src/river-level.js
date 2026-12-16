@@ -7,6 +7,7 @@ export {overbank,bankSample};
 import { center, ground, level, width } from './world.js';
 
 export function surfaceLevel(sim,z,x){
+  if(sim.reservoir)return level(z)+sim.reservoir.offsetAt(z);
   if(!sim.surging)return level(z);
   const local=x===undefined?null:bankSample(sim,x,z);
   return level(z)+(local?.rise??sim.stage(z));

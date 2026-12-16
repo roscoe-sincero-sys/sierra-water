@@ -2,6 +2,8 @@
 // hydro.js. The engine below has no dependency on Patch or its controls.
 import * as T from 'three';
 import BedWorker from './bed.worker.js?worker';
+import {createReservoir} from './reservoir.js';
+import {createStory} from './story.js';
 import {createStage} from './stage.js';
 import {createHydro} from './hydro.js';
 import {createNavigation} from './views.js';
@@ -22,7 +24,7 @@ const nextTask=()=>new Promise(resolve=>setTimeout(resolve,0));
 // Do not queue multiple full-world passes while the first shaders are
 // compiling. Give the browser time to present each warm-up frame and let
 // the host process its controls. Never block in a synchronous GPU wait.
-async function finishWarmFrame(gl){
+async function finishWarmFrame(gl,signal){
   const fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
   if(!fence)return !gl.isContextLost();
   // The browser may replace the context while a warm-up draw is in
@@ -32,7 +34,7 @@ async function finishWarmFrame(gl){
   gl.canvas.addEventListener('webglcontextlost',cancel);
   gl.flush();
   try{
-    while(!lost&&!gl.isContextLost()&&gl.clientWaitSync(fence,0,0)===gl.TIMEOUT_EXPIRED){
+    while(!signal?.aborted&&!lost&&!gl.isContextLost()&&gl.clientWaitSync(fence,0,0)===gl.TIMEOUT_EXPIRED){
       await new Promise(resolve=>setTimeout(resolve,16));
     }
     return !lost&&!gl.isContextLost();
@@ -41,14 +43,27 @@ async function finishWarmFrame(gl){
     if(!lost&&!gl.isContextLost())gl.deleteSync(fence);
   }
 }
-export const scenes=['cove','inlet','lake','kayak','cruise'];
+export const scenes=['cove','inlet','lake','kayak','cruise','drain','race'];
 export const lights=['morning','noon','dusk'];
 
-export async function createSierra(canvas,{progress=()=>{},worker=true,canDraw=()=>true}={}){
-  const report=async (n,label)=>{progress(n,label);await nextTask()};
+export async function createSierra(canvas,{progress=()=>{},worker=true,canDraw=()=>true,signal}={}){
+  function check(){if(signal?.aborted)throw new DOMException('Stopped','AbortError')}
+  const report=async (n,label)=>{check();progress(n,label);await nextTask();check()};
   await report(.05,'Setting up WebGL');
   const ctx=createStage(canvas);
   const {camera,renderer}=ctx;
+  function dispose(){
+    ctx.sim?.background(null);
+    ctx.detach();
+    ctx.audio?.setEnabled(false);
+    renderer.dispose();
+    if(!renderer.getContext().isContextLost())renderer.forceContextLoss();
+  }
+  signal?.addEventListener('abort',dispose,{once:true});
+  // WebGL shader failures otherwise surface as a blank scene. Let the
+  // player keep the current scene in the lightweight renderer instead.
+  let shaderFailure=false;
+  renderer.debug.onShaderError=()=>{shaderFailure=true};
   const motion=matchMedia('(prefers-reduced-motion: reduce)');
   ctx.reducedMotion=motion.matches;
   const params=ctx.params={flow:1,speed:1,sediment:1,fromLake:true,wind:.5,weather:'morning',
@@ -63,6 +78,7 @@ export async function createSierra(canvas,{progress=()=>{},worker=true,canDraw=(
   assets.itemStart('scene');
   await report(.12,'Mapping the channel');
   const sim=ctx.sim=createHydro({narrows:'table'});
+  sim.reservoir=createReservoir();
   if(worker && typeof Worker!=='undefined'){
     try{sim.background(new BedWorker())}
     catch{console.warn('Continuing with the main-thread solver.')}
@@ -71,6 +87,7 @@ export async function createSierra(canvas,{progress=()=>{},worker=true,canDraw=(
   nav.go(3);
   await report(.22,'Growing the valley');
   ctx.landscape=createLandscape(ctx);
+  await report(.28,'Planting the pines');
   ctx.forest=createForest(ctx);
   ctx.aquatic=createAquatic(ctx);
   ctx.landscape.group.add(ctx.aquatic.group);
@@ -80,16 +97,29 @@ export async function createSierra(canvas,{progress=()=>{},worker=true,canDraw=(
   ctx.effects=createEffects(ctx);
   ctx.audio=createAudio(ctx);
   assets.itemEnd('scene');
-  await loaded;
+  await loaded;check();
   if(missing.length)throw Error('Could not load '+missing.join(', '));
-  let time=0,scene='cove';
+  let time=0,scene='cove',story=null;
+  const stories=new Map();
   function place(name){
     if(!scenes.includes(name))throw new RangeError('Unknown view '+name);
+    story?.enable(false);
+    story=null;
     scene=name;
     nav.clearInput();
     game.setDeck(false);
     game.active=false;
-    nav.go(name==='inlet'?6:3);
+    params.erosion=name!=='drain'&&name!=='race';
+    if(!params.erosion){
+      // Share the terrain, materials and one GL context between the
+      // free camera, navigation and both interactive time lapses.
+      sim.update(0,params);
+      if(!stories.has(name))stories.set(name,createStory(ctx,name));
+      story=stories.get(name);
+      story.enable(true);
+    }else{
+      nav.go(name==='inlet'?6:3);
+    }
     if(name==='cove'||name==='cruise'){
       game.fitChase(true);
       game.startLaunch(name==='cove'?{...coveStart,fixed:true}:undefined);
@@ -100,6 +130,13 @@ export async function createSierra(canvas,{progress=()=>{},worker=true,canDraw=(
     ctx.water.clearStones();
     ctx.water.clearFoam?.();
     ctx.invalidate(true);
+  }
+  function cast(){
+    if(scene!=='cove')return;
+    // Release the existing hull in place, preserving orbit and zoom.
+    game.moored=false;
+    scene='cruise';
+    ctx.invalidate();
   }
   function set(values){
     const {light,wind,clarity,flow,polar}=values;
@@ -112,24 +149,31 @@ export async function createSierra(canvas,{progress=()=>{},worker=true,canDraw=(
     if(Number.isFinite(flow))params.flow=T.MathUtils.clamp(flow,24,120)/60;
     if(typeof polar==='boolean')params.polar=polar;
     if(values.scene!==undefined)place(values.scene);
-    else ctx.invalidate(light!==undefined);
+    else{
+      if(story)story.dirty=true;
+      ctx.invalidate(light!==undefined);
+    }
   }
   function frame(seconds){
     if(!Number.isFinite(seconds))throw new TypeError('A finite timestep in seconds is required');
-    const dt=Math.min(.08,Math.max(0,seconds));
+    check();
+    const dt=story?.paused?0:Math.min(.08,Math.max(0,seconds));
     if(dt>0)ctx.measure(dt*1000);
-    nav.update(dt);
+    if(!story)nav.update(dt);
     time+=dt;
-    if(dt>0)sim.update(dt,params);
+    sim.update(dt,params);
+    story?.advance(dt);
     ctx.landscape.update(dt,time);
     game.update(dt);
     ctx.forest.update(dt,time);
-    ctx.aquatic.update(dt,time);
+    if(!story?.basin)ctx.aquatic.update(dt,time);
     setMedium(ctx,dt);
     ctx.water.update(dt,time);
     ctx.effects.update(dt,time);
+    if(story)story.sync(story.time);
     ctx.audio.update(dt,time);
     ctx.draw(ctx,time);
+    if(shaderFailure)throw Error('The graphics driver could not compile the water shaders.');
   }
   function ripple(u,v){
     // Raymarch the same surface profile used for buoyancy. Reject hits
@@ -164,13 +208,13 @@ export async function createSierra(canvas,{progress=()=>{},worker=true,canDraw=(
   // replaces its GL property maps when the context comes back.
   async function waitForGraphics(){
     while(renderer.getContext().isContextLost()||!canDraw()){
-      await new Promise(resolve=>setTimeout(resolve,100));
+      check();await new Promise(resolve=>setTimeout(resolve,100));
     }
   }
   for(const [group,fraction,label] of [
-    [ctx.landscape.group,.41,'Shading granite'],
-    [ctx.forest.group,.44,'Lighting the forest'],
-    [ctx.water.group,.47,'Compiling reflections']
+    [ctx.landscape.group,.45,'Shading granite'],
+    [ctx.forest.group,.56,'Lighting the forest'],
+    [ctx.water.group,.67,'Compiling reflections']
   ]){
     await report(fraction,label);
     await waitForGraphics();
@@ -184,21 +228,23 @@ export async function createSierra(canvas,{progress=()=>{},worker=true,canDraw=(
       }
     }finally{renderer.setRenderTarget(oldTarget)}
   }
-  // Warm the visible materials, both hulls and their reflected passes.
-  // Leave the buffer on the mooring, with the water column already moving.
-  for(const [name,n,label] of [['cove',.51,'Lighting the lake'],['kayak',.74,'Warming the paddle'],['inlet',.86,'Drawing the river'],['cove',.95,'Mooring the boat']]){
-    await report(n,label);
+  // One visible frame. Drawing the whole valley for four viewpoints
+  // before accepting any input used to rebuild the targets repeatedly.
+  await report(.81,'Lighting Willow Cove');
+  for(;;){
     await waitForGraphics();
-    for(;;){
-      place(name);
-      frame(.016);
-      if(await finishWarmFrame(renderer.getContext()))break;
-      await waitForGraphics();
-      ctx.water.invalidate();
-      ctx.resize();
-    }
+    check();
+    place('cove');
+    frame(.016);
+    await report(.91,'Finishing the reflections');
+    if(await finishWarmFrame(renderer.getContext(),signal))break;
+    await waitForGraphics();
+    ctx.water.invalidate();
+    ctx.resize();
   }
-  return {ctx,frame,set,ripple,get scene(){return scene},recenter(){place(scene)},
+  check();
+  return {ctx,frame,set,cast,ripple,dispose,steer:nav.steer,
+    get scene(){return scene},get story(){return story},recenter(){place(scene)},
     get elapsed(){return time},
-    resize(){ctx.resize();if(game.active)game.fitChase(game.launch);ctx.invalidate(true)}};
+    resize(){ctx.resize();if(game.active)game.fitChase(game.launch);if(story)story.dirty=true;ctx.invalidate(true)}};
 }

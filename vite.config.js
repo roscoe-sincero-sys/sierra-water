@@ -7,7 +7,7 @@ export default defineConfig({
   plugins:[{
     name:'sierra-credits',
     generateBundle() {
-      for(const path of ['LICENSE','CREDITS.md','licenses/three.txt','licenses/cc-by-4.0.txt']){
+      for(const path of ['LICENSE','CREDITS.md','WATER-AUDIO.md','licenses/three.txt','licenses/cc-by-4.0.txt']){
         this.emitFile({type:'asset',fileName:path,source:readFileSync(path)});
       }
     }

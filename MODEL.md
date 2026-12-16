@@ -40,3 +40,15 @@ The repository includes the baked files. The following tools are optional.
 | `node tools/narrows-response.mjs` | Rebuild the sampled response after preparing that initial state. |
 
 Run `npm test` after a change. The suite exercises sediment budgets, shoreline clearance, wake geometry, optical terms and moored hull response. Review the affected cameras on the target device too.
+
+## Drawdown and refill
+
+[The reservoir](src/reservoir.js) integrates positive water depth over each triangular patch of the lakebed, including partially flooded triangles. A table of stored volume versus depth supports an outlet law of `Q = Cd A sqrt(2 g H)`. Draining the basin through the model outlet takes roughly 1.8 hours. The scene compresses that interval into 11 seconds. Refill uses an eased volume curve. This is a level-pool approximation with a tapered inlet and a separate remnant channel. The model does not solve a collapsing flow front or account for the volume of individual buildings.
+
+## Paper boat race
+
+[The 60 Hz race solver](src/regatta-flow.js) samples the river velocity and local turning rate at each hull. Keel contacts, bank clearance, buoyancy, pressure and a player-controlled lateral impulse affect the red boat. A spatial hash limits contact checks to nearby hulls. Finishing order uses interpolated bow crossings, even if two boats cross between consecutive display frames. The initial seed and lane are reproducible. A different flow or a nudge can change the result. [Folded paper geometry](src/regatta-boats.js) is instanced across the fleet.
+
+## Field sound
+
+The kayak gates the catch and release on measured blade immersion, with separate thresholds to prevent chatter. A shuffled set of recordings gives each stroke a different texture. Hull speed, blade position and camera bearing affect the gain and stereo image. [Recording notes](WATER-AUDIO.md) describe the sources and extraction. The 2D fallback uses its illustrated paddle phase.

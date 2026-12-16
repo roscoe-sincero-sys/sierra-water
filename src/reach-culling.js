@@ -39,7 +39,7 @@ function behindSill({min,max},eye){
     && eye.x+(max.x-eye.x)*(max.x>eye.x?a:b)<13;
 }
 
-export function createReachCuller(camera,canvas,packetOrbit=0){
+export function createReachCuller(camera,canvas,packetOrbit=0,lowerLimit=0){
   const reaches=[],volume=new Frustum(),test=new Box3();
   const current=new Matrix4(),prior=new Matrix4(),eye=new Vector3();
   let lastMotion,lastSurge,lastWind;
@@ -84,7 +84,7 @@ export function createReachCuller(camera,canvas,packetOrbit=0){
       let first=geometry.index.count,last=0;
       for(const {box,start,end,orbitScale,curtain} of blocks){
         const lateral=orbitScale*orbit;
-        test.min.set(box.min.x-flare-lateral,box.min.y-lift,box.min.z-lateral-curtain);
+        test.min.set(box.min.x-flare-lateral,box.min.y-lift-(box.max.z>164?lowerLimit:0),box.min.z-lateral-curtain);
         test.max.set(box.max.x+flare+lateral,box.max.y+lift+(surging?1:0),box.max.z+lateral+curtain);
         if(!volume.intersectsBox(test)||(sill&&behindSill(test,eye)))continue;
         if(!last)first=start;

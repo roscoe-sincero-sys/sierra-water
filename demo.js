@@ -1,116 +1,320 @@
 import {patchBlock} from './patch-block.js';
 import project from './patch.json';
-import {createSierra,scenes,lights} from './src/sierra.js';
+import {createLite} from './src/lite.js';
 
-const canvas=document.querySelector('#scene');
-let stage,raf=0,last=0,lost=false,sound=false,ready=false;
-let pending=null;
-const pointers=new Map();
+const ui=Object.fromEntries([...document.querySelectorAll('[id]')].map(node=>[node.id,node]));
+const pad=Array.from(document.querySelectorAll('[data-hold]'));
+const keys={a:'left',d:'right',w:'up',s:'down',arrowleft:'left',arrowright:'right',arrowup:'up',arrowdown:'down'};
+const scenes=['cove','inlet','lake','kayak','cruise','drain','race'];
+const lights=['morning','noon','dusk'];
+const touch=matchMedia('(pointer:coarse), (hover:none), (max-width:640px)');
+if(window.parent!==window)document.body.classList.add('framed');
+const controller=new AbortController();
+let canvas=ui.scene,stage,ready=false,lite=false,raf=0,lost=false,last=0,sound=false,pending=null;
+let quietTimer,repaint=false,waiting=0,attempt=0;
+function soundEngine(){return stage?.ctx?.audio||stage?.audio}
+function setSound(request){
+  try{sound=!!soundEngine()?.setEnabled(request)}
+  catch{sound=false}
+  ui.listen.setAttribute('aria-pressed',String(sound));
+  ui.listen.setAttribute('aria-label',sound?'Mute sound':'Turn sound on');
+  ui.listen.title=sound?'Mute (M)':'Sound (M)';
+}
+ui.listen.onclick=()=>setSound(!sound);
+const pointers=new Map(),held=new Map();
+const active=()=>!document.hidden&&block.visible;
 const block=patchBlock({
   ...project.recipe.block,
-  onSet(id,value){stage.set({[id]:value})},
-  onPreset(_,values){stage.set(values)},
-  onTrigger(id){if(id==='reset')stage.recenter()},
+  onSet:(id,value)=>change({[id]:value},false),
+  onPreset:(_,values)=>change(values,false),
+  onTrigger(id){if(id==='reset')restart()},
   onVisible:activity
 });
 
-function tick(now){
-  raf=0;
-  if(!ready||document.hidden||!block.visible||lost)return;
-  // With no hardware WebGL, let the previous frame finish instead of
-  // filling the software queue and freezing pointer and message events.
-  const gl=stage.ctx.renderer.getContext();
-  if(pending){
-    if(gl.clientWaitSync(pending,0,0)===gl.TIMEOUT_EXPIRED){
-      raf=requestAnimationFrame(tick);
-      return;
-    }
-    gl.deleteSync(pending);pending=null;
-  }
-  const dt=last?(now-last)*.001:0;
-  last=now;
-  stage.frame(dt);
-  if(stage.ctx.software){
-    pending=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
-    gl.flush();
-  }
-  raf=requestAnimationFrame(tick);
+function clearInput(){
+  pointers.clear();held.clear();
+  stage?.ctx?.nav.clearInput();
+  stage?.steer.clear();
+  for(const button of pad)button.classList.remove('held');
 }
 function activity(){
   cancelAnimationFrame(raf);raf=last=0;
-  pointers.clear();
-  stage?.ctx.nav.clearInput();
-  const draw=ready&&!lost&&!document.hidden&&block.visible;
-  if(sound)stage.ctx.audio.setEnabled(draw);
-  if(draw)raf=requestAnimationFrame(tick);
+  clearInput();
+  const draw=ready&&!lost&&active();
+  if(sound)soundEngine()?.setEnabled(draw);
+  if(draw){repaint=true;raf=requestAnimationFrame(tick)}
 }
-function change(values){
-  stage.set(values);
-  block.state(values);
-}
-canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();lost=true;pending=null;activity()});
-canvas.addEventListener('webglcontextrestored',()=>{
-  lost=false;stage?.ctx.water.invalidate();stage?.resize();activity();
-});
-document.addEventListener('visibilitychange',activity);
-window.addEventListener('resize',()=>{if(stage?.ctx.game.active)stage.ctx.game.fitChase()});
-window.addEventListener('keydown',e=>{
-  if(!ready||e.repeat||e.ctrlKey||e.altKey||e.metaKey)return;
-  const key=e.key.toLowerCase();
-  if(/^[1-5]$/.test(key))change({scene:scenes[Number(key)-1]});
-  if(key==='r')stage.recenter();
-  if(key==='t')change({light:lights[(lights.indexOf(block.values.light)+1)%lights.length]});
-  if(key==='m')sound=stage.ctx.audio.setEnabled(!sound);
-  if(key.startsWith('arrow'))e.preventDefault();
-});
-
-canvas.addEventListener('pointerdown',e=>{
-  if(!ready||e.button!==0)return;
-  canvas.setPointerCapture(e.pointerId);
-  if(pointers.size)for(const p of pointers.values())p.tap=false;
-  pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,beginX:e.clientX,beginY:e.clientY,tap:!pointers.size});
-});
-canvas.addEventListener('pointermove',e=>{
-  const p=pointers.get(e.pointerId);
-  if(!p)return;
-  const dx=e.clientX-p.x,dy=e.clientY-p.y;
-  if(Math.hypot(e.clientX-p.beginX,e.clientY-p.beginY)>4)p.tap=false;
-  const {game}=stage.ctx;
-  if(game.active){
-    if(pointers.size===1)game.orbit(dx,dy);
-    else {
-      const other=[...pointers.values()].find(q=>q!==p);
-      const dist=(x,y)=>Math.max(1,Math.hypot(x-other.x,y-other.y));
-      game.zoom(820*Math.log(dist(p.x,p.y)/dist(e.clientX,e.clientY)));
+function tick(now){
+  raf=0;
+  if(!ready||lost||!active())return;
+  try{
+    const gl=stage.ctx?.renderer.getContext();
+    if(pending){
+      if(gl.clientWaitSync(pending,0,0)===gl.TIMEOUT_EXPIRED){
+        raf=requestAnimationFrame(tick);return;
+      }
+      gl.deleteSync(pending);pending=null;
     }
+    const dt=last?Math.max(0,now-last)*.001:0;
+    last=now;
+    const story=stage.story;
+    if(!story?.paused||repaint||story.dirty){
+      repaint=false;
+      stage.frame(dt);
+      if(story)readout();
+      if(stage.ctx?.software){
+        pending=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);gl.flush();
+        if(dt>.26&&stage.elapsed>1.2)ui.simple.hidden=false;
+      }
+    }
+    raf=requestAnimationFrame(tick);
+  }catch(error){fallback(error)}
+}
+function readout(){
+  const s=stage.story;
+  if(!s)return;
+  if(ui.result.textContent!==s.status)ui.result.textContent=s.status;
+  const label=s.time>=s.duration?'Play again':s.paused?'Play':'Pause';
+  if(ui.toggle.textContent!==label){
+    ui.toggle.textContent=label;ui.toggle.setAttribute('aria-label',label);
   }
-  p.x=e.clientX;p.y=e.clientY;
-});
-canvas.addEventListener('pointerup',e=>{
-  const p=pointers.get(e.pointerId);
-  pointers.delete(e.pointerId);
-  if(!p?.tap)return;
-  const box=canvas.getBoundingClientRect();
-  stage.ripple((e.clientX-box.left)/box.width,(e.clientY-box.top)/box.height);
-});
-for(const event of ['pointercancel','lostpointercapture'])canvas.addEventListener(event,e=>pointers.delete(e.pointerId));
-canvas.addEventListener('wheel',e=>{
-  if(!stage?.ctx.game.active)return;
-  e.preventDefault();stage.ctx.game.zoom(e.deltaY);
-},{passive:false});
+  ui.again.hidden=s.time>=s.duration;
+  ui.view.textContent=s.wide?'Follow':'Wide';
+  if(stage.scene==='drain'){
+    if(!s.dirty)ui.waterline.value=String(100*s.fullness);
+    ui.waterline.setAttribute('aria-valuetext',s.status);
+  }
+}
+function describe(){
+  const scene=stage.scene,story=stage.story,driving=scene==='cruise'||scene==='kayak';
+  const hints={
+    cove:lite?'Tap the lake for ripples':'Drag to look · Tap water for ripples',
+    cruise:touch.matches?'Hold the arrows to steer':'A / D steer · W faster · S brake',
+    kayak:touch.matches?'Hold the arrows to steer':'A / D steer · W paddle · S brake',
+    drain:'Drag the slider to drain or refill',
+    race:'Tap left or right to nudge the red boat',
+    free:lite?'Tap the water to make ripples':touch.matches?'Drag to look · Pinch to zoom · Tap for ripples':'Drag to look · WASD to move · Q / E for height'
+  };
+  const hint=hints[scene]||hints.free;
+  ui.hint.textContent=hint;
+  ui.cast.hidden=scene!=='cove';
+  ui.listen.classList.toggle('small',!!story||driving);
+  ui.helm.hidden=!driving;
+  document.body.toggleAttribute('data-helm',driving);
+  ui.transport.hidden=!story;
+  ui.view.hidden=lite;
+  ui.waterControl.hidden=scene!=='drain';
+  if(story)document.body.dataset.story=scene;
+  else delete document.body.dataset.story;
+  canvas.setAttribute('aria-label',(scene==='cove'?'Press W or cast off to drive. ':'')+hint);
+  ui.instruction.classList.remove('quiet');
+  clearTimeout(quietTimer);
+  if(scene!=='cove'&&scene!=='drain')quietTimer=setTimeout(()=>ui.instruction.classList.add('quiet'),6000);
+  readout();
+  repaint=true;
+}
+function change(values,report=true){
+  if(!ready)return;
+  if(values.scene)clearInput();
+  stage.set(values);
+  // Switching through Patch's single Activity selector should give a
+  // complete course even if a previous slider left the river in flood.
+  if(values.scene==='race'&&values.flow===undefined){
+    stage.set({flow:30});block.state({flow:30});
+  }
+  if(report)block.state(values);
+  if(values.scene)describe();
+  repaint=true;
+}
+function restart(){if(!ready)return;clearInput();stage.recenter();describe()}
+function cast(){
+  if(!ready||stage.scene!=='cove')return;
+  stage.cast();
+  block.state({scene:stage.scene});
+  canvas.focus({preventScroll:true});
+  describe();
+}
+function toggle(){
+  const s=stage?.story;
+  if(!s)return;
+  if(s.time>=s.duration){s.wide=false;s.reset()}else s.pause(!s.paused);
+  last=0;repaint=true;readout();
+}
+function toggleCamera(){
+  const s=stage?.story;
+  if(!s||lite)return;
+  s.wide=!s.wide;s.orbit=0;s.distance=1;
+  stage.ctx.invalidate(true);
+  repaint=true;readout();
+}
+function gust(side,x=innerWidth*.5+side*90,y=innerHeight*.56){
+  if(!stage.story?.nudge?.(side))return;
+  ui.gust.hidden=false;
+  ui.gust.style.left=x+'px';ui.gust.style.top=y+'px';
+  for(const a of ui.gust.getAnimations()){a.cancel();a.play()}
+}
 
-async function start(){
-  stage=await createSierra(canvas,{progress:block.progress,canDraw:()=>!lost&&block.visible&&!document.hidden});
-  ready=true;
-  if(import.meta.env.DEV)window.sierra=stage;
-  block.ready();
+ui.cast.onclick=cast;
+ui.again.onclick=()=>{stage.story.wide=false;stage.story.reset();describe()};
+ui.toggle.onclick=toggle;
+ui.view.onclick=toggleCamera;
+ui.waterline.oninput=()=>{
+  const s=stage.story;if(!s)return;
+  s.setLevel(ui.waterline.valueAsNumber/100);
+  repaint=true;readout();
+};
+for(const button of pad){
+  const direction=button.dataset.hold;
+  button.addEventListener('pointerdown',e=>{
+    if(e.button!==0||!ready)return;
+    e.preventDefault();
+    button.setPointerCapture(e.pointerId);held.set(e.pointerId,direction);
+    button.classList.add('held');stage.steer.add(direction);
+  });
+  const release=e=>{
+    if(!held.delete(e.pointerId)||[...held.values()].includes(direction))return;
+    button.classList.remove('held');stage.steer.delete(direction);
+  };
+  for(const event of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(event,release);
+}
+document.addEventListener('visibilitychange',activity);
+window.addEventListener('blur',clearInput);
+window.addEventListener('resize',()=>{
+  if(!ready)return;
+  // The renderer updates camera.aspect in its resize listener first.
+  queueMicrotask(()=>{if(lite)stage.resize();else if(stage.ctx.game.active)stage.ctx.game.fitChase(stage.ctx.game.launch);repaint=true});
+});
+touch.addEventListener('change',()=>{if(ready)describe()});
+window.addEventListener('keydown',e=>{
+  if(!ready||e.repeat||e.ctrlKey||e.altKey||e.metaKey||!active()||e.target instanceof HTMLInputElement)return;
+  const key=e.key.toLowerCase();
+  if(/^[1-7]$/.test(key))change({scene:scenes[Number(key)-1]});
+  if(key==='r')restart();
+  if(key==='h')describe();
+  if(key==='t')change({light:lights[(lights.indexOf(block.values.light)+1)%lights.length]});
+  if(key==='m')setSound(!sound);
+  if(key==='v')toggleCamera();
+  if(key===' '&&stage.story&&!(e.target instanceof HTMLButtonElement)){e.preventDefault();toggle()}
+  if(keys[key]){
+    e.preventDefault();
+    const dir=keys[key];
+    if(dir==='up'&&stage.scene==='cove')cast();
+    if(stage.scene==='race'&&(dir==='left'||dir==='right'))gust(dir==='left'?-1:1);
+    if(lite)stage.steer.add(dir);
+  }
+});
+window.addEventListener('keyup',e=>{if(lite)stage.steer.delete(keys[e.key.toLowerCase()])});
+
+function connect(surface){
+  surface.addEventListener('pointerdown',e=>{
+    if(!ready||e.button!==0)return;
+    surface.focus({preventScroll:true});
+    surface.setPointerCapture(e.pointerId);
+    for(const p of pointers.values())p.tap=false;
+    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,beginX:e.clientX,beginY:e.clientY,tap:!pointers.size});
+  });
+  surface.addEventListener('pointermove',e=>{
+    const p=pointers.get(e.pointerId);
+    if(!p)return;
+    const dx=e.clientX-p.x,dy=e.clientY-p.y;
+    if(Math.hypot(e.clientX-p.beginX,e.clientY-p.beginY)>5)p.tap=false;
+    const game=stage.ctx?.game,story=stage.story;
+    if(game?.active){
+      if(pointers.size===1)game.orbit(dx,dy);
+      else {
+        const other=[...pointers.values()].find(q=>q!==p);
+        const dist=(x,y)=>Math.max(1,Math.hypot(x-other.x,y-other.y));
+        game.zoom(820*Math.log(dist(p.x,p.y)/dist(e.clientX,e.clientY)));
+      }
+    }else if(story?.wide&&!lite&&!p.tap){
+      story.orbit-=dx*.005;
+      story.distance=Math.min(1.4,Math.max(.68,story.distance+dy*.005));
+      stage.ctx.invalidate();repaint=true;
+    }
+    p.x=e.clientX;p.y=e.clientY;
+  });
+  surface.addEventListener('pointerup',e=>{
+    const p=pointers.get(e.pointerId);pointers.delete(e.pointerId);
+    if(!p?.tap)return;
+    const box=surface.getBoundingClientRect();
+    const u=(e.clientX-box.left)/box.width,v=(e.clientY-box.top)/box.height;
+    if(stage.scene==='race')gust(u<.5?-1:1,e.clientX,e.clientY);
+    else if(stage.scene==='drain')toggle();
+    else stage.ripple(u,v);
+  });
+  for(const name of ['pointercancel','lostpointercapture'])surface.addEventListener(name,e=>pointers.delete(e.pointerId));
+  surface.addEventListener('wheel',e=>{
+    if(!stage?.ctx?.game.active)return;
+    e.preventDefault();stage.ctx.game.zoom(e.deltaY);
+  },{passive:false});
+}
+
+function show(engine){
+  stage=engine;
+  connect(canvas);
+  ui.gameplay.hidden=false;
+  ui.loading.hidden=true;ui.simple.hidden=true;
+  ui.restore.hidden=!lite;
+  ready=true;last=0;
+  document.body.dataset.mode=lite?'2d':'3d';
   document.body.dataset.ready='true';
+  if(import.meta.env.DEV)window.sierra=stage;
+  describe();
+  if(!attempt++)block.ready();
   activity();
 }
-start().catch(error=>{
-  console.error(error);
-  document.body.dataset.error=error.message;
-  const alert=document.getElementById('error');
-  alert.hidden=false;
-  alert.textContent='Sierra needs WebGL 2 and hardware acceleration. Check your browser settings and reload.';
+function fallback(reason){
+  if(lite){
+    ui.error.hidden=false;document.body.dataset.error='renderer';
+    console.error(reason);return;
+  }
+  const values=block.values;
+  if(reason)console.warn('Sierra switched to 2D.',reason.message);
+  const restoreSound=sound;
+  lite=true;ready=false;lost=false;sound=false;pending=null;activity();
+  controller.abort();
+  const surface=canvas.cloneNode(false);
+  canvas.replaceWith(surface);canvas=surface;
+  try{
+    const simple=createLite(surface);
+    simple.set(values);simple.frame(0);
+    show(simple);
+    if(restoreSound)setSound(true);
+  }catch(error){fallback(error)}
+}
+ui.simple.onclick=()=>fallback();
+ui.restore.onclick=()=>location.reload();
+canvas.addEventListener('webglcontextlost',e=>{
+  e.preventDefault();if(lite)return;
+  lost=true;pending=null;waiting=0;activity();
 });
+canvas.addEventListener('webglcontextrestored',()=>{
+  if(lite)return;
+  lost=false;stage?.ctx.water.invalidate();stage?.resize();waiting=0;activity();
+});
+
+// Count visible time only. Offscreen embeds may stay hidden until the
+// reader scrolls to them. A hung decode, graphics reset, or stalled
+// shader link must always lead back to a usable play surface.
+const watchdog=setInterval(()=>{
+  if(lite){clearInterval(watchdog);return}
+  if(!active()||ready&&!lost)return;
+  waiting+=.5;
+  if(waiting>=7)ui.simple.hidden=false;
+  if(waiting>=(lost?8:22))fallback(new Error(lost?'Graphics reset':'3D startup timed out'));
+},500);
+async function start(){
+  const query=new URLSearchParams(location.search);
+  if(query.has('lite')||!window.WebGL2RenderingContext)return fallback();
+  if(!canvas.getContext('webgl2',{powerPreference:'high-performance',antialias:false,alpha:false,depth:false}))return fallback();
+  block.progress(.02,'Opening Willow Cove');
+  const {createSierra}=await import('./src/sierra.js');
+  if(lite)return;
+  const engine=await createSierra(canvas,{
+    signal:controller.signal,
+    progress(value,label){ui.phase.textContent=label;ui.loading.querySelector('progress').value=value;block.progress(value,label)},
+    canDraw:()=>!lost&&active()
+  });
+  if(!lite)show(engine);
+}
+start().catch(error=>{if(!lite)fallback(error)});

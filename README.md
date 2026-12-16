@@ -13,7 +13,7 @@ A real-time river and lake for Three.js games. Follow a clear mountain stream in
 
 ## Play locally
 
-Use Node 22.12 or newer, npm and a WebGL 2 browser with hardware acceleration. The example uses Three.js r180 and Vite. Everything needed at runtime ships with the build.
+Use Node 22.12 or newer and npm. The 3D view uses WebGL 2 and benefits from hardware acceleration. The example uses Three.js r180 and Vite. Everything needed at runtime ships with the build.
 
 ```sh
 npm ci
@@ -22,18 +22,22 @@ npm run dev
 
 Open the local address Vite prints. Run `npm test` for the numerical and gameplay tests. Run `npm run build` then `npm run preview` to try the production build.
 
+**Cast off** or press **W** to leave the mooring. The runabout cruises on its own once released. On Patch, use **Activity** below the water to change scenes. Tap **Sound** for stereo lake and kayak audio.
+
 | Input | What happens |
 | --- | --- |
-| 1–5 | Switch between the mooring, river mouth, open lake, kayak and runabout |
-| Drag, scroll or pinch | Look around and zoom |
-| Tap or click water | Drop a stone and disturb the surface |
-| WASD or arrows | Steer a moving boat or fly in the two landscape views |
-| Q and E | Move down and up in a landscape view |
-| T | Cycle through morning, midday and sunset |
-| R | Return to the start of the current view |
-| M | Toggle synthesized stereo sound |
+| W / S or ↑ / ↓ | Speed up or brake. On a phone, hold Faster or Brake |
+| A / D or ← / → | Steer the runabout or kayak. Touch arrows work too |
+| Drag, scroll or pinch | Look around and zoom the 3D camera |
+| Tap the water | Make a ripple |
+| 1–5 | Willow Cove, river mouth, open lake, kayak or runabout |
+| 6 | Drain the lake. Drag the slider toward Low or Full to set the water level |
+| 7 | Race 1,000 paper boats. Tap either side of the water or press ← / → to nudge the red boat |
+| Space / V | Pause or play a time lapse or race. V switches between tracking and overhead cameras in 3D |
+| WASD / Q and E | In the free views, move the camera and adjust height |
+| T / R / M / H | Change light, restart the current activity, toggle sound or show the current hint |
 
-On Patch, the page also supplies camera, lighting, wind, clarity, discharge and polarization controls. Choose **Evening run** for the last shot in the film. The demo begins at **Willow Cove**, where the boat is tethered and the waves move underneath it.
+On devices where WebGL 2 cannot start, the demo switches to [an illustrated 2D version](src/lite.js) with simpler motion, touch steering, sound and both activities. Open `?lite` to test it. 3D uses smaller local textures on mobile and tests the first visible frame before reporting ready. Audio is opt-in and the demo remains playable if the recordings cannot be decoded.
 
 ## Use the complete scene
 
@@ -61,10 +65,12 @@ Size the canvas with CSS and set `touch-action: none` for touch gestures. See [d
 
 | API | Meaning |
 | --- | --- |
-| `createSierra(canvas, {progress, worker, canDraw})` | Returns a promise. Optional hooks report loading progress and gate warm-up draws. Pass `worker: false` to step all physics on the main thread. |
-| `set({scene, light, wind, flow, clarity, polar})` | Partial update. View options are `cove`, `inlet`, `lake`, `kayak`, `cruise`. Light options are `morning`, `noon`, `dusk`. Wind is 0–150%, flow is 24–120 m³/s, clarity is 40–160%. |
+| `createSierra(canvas, {progress, worker, canDraw, signal})` | Returns a promise. Optional hooks report loading progress and gate warm-up draws. An abort signal can cancel startup. Pass `worker: false` to step all physics on the main thread. |
+| `set({scene, light, wind, flow, clarity, polar})` | Partial update. View options are `cove`, `inlet`, `lake`, `kayak`, `cruise`, `drain`, `race`. Choose `flow: 30` for the featured race. Light options are `morning`, `noon`, `dusk`. Wind is 0–150%, flow is 24–120 m³/s, clarity is 40–160%. |
 | `frame(dt)` | Advance and draw once. Seconds are capped at 0.08 to bound recovery after a pause. |
 | `ripple(u, v)` | Cast a ray through normalized canvas coordinates, measured from the top left. Returns whether it touched visible water. |
+| `cast()` | Release the moored runabout in place, preserving the current camera. |
+| `story` | Current activity or null. Use `story.pause(true)`, `story.reset()`, `story.setLevel(0.5)` in the lake or `story.nudge(-1)` during the race. |
 | `recenter()` | Restore the current camera and boat to their starting pose. |
 | `ctx` | Three.js scene, renderer, camera, solver and water passes for deeper integration. |
 
@@ -89,7 +95,7 @@ For a custom hull, look at the surface probes in [kayak.js](src/kayak.js). A pro
 
 ## Tune the cost
 
-The scene switches detail at launch based on screen size, browser capabilities and Patch quality. It follows device pixel ratio and reduces render resolution under sustained frame pressure. Try `?low` for the economy tier or `?high` for the full lake spectrum and hull reflections. The 60 Hz film is a fixed-step capture. Measure frame time on your target hardware before setting a quality budget.
+The scene switches detail at launch based on screen size, browser capabilities and Patch quality. It follows device pixel ratio and reduces render resolution under sustained frame pressure. Try `?low` for the economy tier or `?high` for the full lake spectrum and hull reflections. Measure frame time on your target hardware before setting a quality budget.
 
 ## Licensing
 

@@ -13,4 +13,4 @@ Sierra Water by [Rehan](https://patch.gg/@rehan). The [original code](LICENSE) u
   - [Marble Cliff 05](https://polyhaven.com/a/marble_cliff_05) by Amal Kumar
   - [Gravelly Sand](https://polyhaven.com/a/gravelly_sand) by Dario Barresi
 
-The water surface, wake and atmospheric sounds are synthesized at runtime. The demo contains no footage, music, recordings or models from commercial games.
+The kayak and shoreline use short CC0 field recordings mixed with procedural water, engine and atmosphere sounds. See [field recording credits and preparation](WATER-AUDIO.md) for the source URLs and details. The recording authors retain credit for their source work. The demo contains no footage, music, recordings or models from commercial games.
