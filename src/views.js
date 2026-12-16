@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {cameraWheel} from './embed-input.js';
 import { center, ground, level, width, clamp, rocks, smooth } from './world.js';
 import { bedSampler } from './aquatic.js';
 import { poolMargin, chuteMargin, throughPort } from './waterline.js';
@@ -203,8 +204,10 @@ export function createNavigation(ctx,canvas) {
   canvas.addEventListener('lostpointercapture',e=>touch.delete(e.pointerId));
   canvas.addEventListener('wheel',e=>{
     if(blocked())return;
+    const delta=cameraWheel(e);
+    if(!delta)return;
     e.preventDefault();
-    zoom=clamp(zoom*Math.exp(-e.deltaY*.001),.69,2.6);
+    zoom=clamp(zoom*Math.exp(-delta*.001),.69,2.6);
     fov();api.free=true;
   },{passive:false});
   // On steep banks and the moraine the triangles can sit above the

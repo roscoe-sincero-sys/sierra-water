@@ -28,7 +28,7 @@ Open the local address Vite prints. Run `npm test` for the numerical and gamepla
 | --- | --- |
 | W / S or ↑ / ↓ | Speed up or brake. On a phone, hold Faster or Brake |
 | A / D or ← / → | Steer the runabout or kayak. Touch arrows work too |
-| Drag, scroll or pinch | Look around and zoom the 3D camera |
+| Drag, pinch or Shift + scroll | Look around and zoom the 3D camera. Scroll normally or swipe up over the water to reach the Patch activities |
 | Tap the water | Make a ripple |
 | 1–5 | Willow Cove, river mouth, open lake, kayak or runabout |
 | 6 | Drain the lake. Drag the slider toward Low or Full to set the water level |

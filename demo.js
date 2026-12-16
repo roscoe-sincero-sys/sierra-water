@@ -1,6 +1,7 @@
 import {patchBlock} from './patch-block.js';
 import project from './patch.json';
 import {createLite} from './src/lite.js';
+import {cameraWheel,embeddedPage} from './src/embed-input.js';
 
 const ui=Object.fromEntries([...document.querySelectorAll('[id]')].map(node=>[node.id,node]));
 const pad=Array.from(document.querySelectorAll('[data-hold]'));
@@ -88,7 +89,9 @@ function readout(){
 function describe(){
   const scene=stage.scene,story=stage.story,driving=scene==='cruise'||scene==='kayak';
   const hints={
-    cove:lite?'Tap the lake for ripples':'Drag to look · Tap water for ripples',
+    cove:embeddedPage()?
+      (touch.matches?'Swipe up for activities':(lite?'Tap for ripples':'Drag to look · Tap for ripples')+' · Scroll down for activities'):
+      (lite?'Tap the lake for ripples':'Drag to look · Tap water for ripples'),
     cruise:touch.matches?'Hold the arrows to steer':'A / D steer · W faster · S brake',
     kayak:touch.matches?'Hold the arrows to steer':'A / D steer · W paddle · S brake',
     drain:'Drag the slider to drain or refill',
@@ -98,6 +101,8 @@ function describe(){
   const hint=hints[scene]||hints.free;
   ui.hint.textContent=hint;
   ui.cast.hidden=scene!=='cove';
+  document.body.toggleAttribute('data-cove',scene==='cove');
+  ui.throttle.textContent=scene==='kayak'?'Paddle':'Faster';
   ui.listen.classList.toggle('small',!!story||driving);
   ui.helm.hidden=!driving;
   document.body.toggleAttribute('data-helm',driving);
@@ -116,14 +121,17 @@ function describe(){
 function change(values,report=true){
   if(!ready)return;
   if(values.scene)clearInput();
-  stage.set(values);
   // Switching through Patch's single Activity selector should give a
   // complete course even if a previous slider left the river in flood.
   if(values.scene==='race'&&values.flow===undefined){
-    stage.set({flow:30});block.state({flow:30});
+    values={...values,flow:30};report=true;
   }
+  stage.set(values);
   if(report)block.state(values);
-  if(values.scene)describe();
+  if(values.scene){
+    describe();
+    if(!touch.matches)canvas.focus({preventScroll:true});
+  }
   repaint=true;
 }
 function restart(){if(!ready)return;clearInput();stage.recenter();describe()}
@@ -165,24 +173,34 @@ ui.waterline.oninput=()=>{
 };
 for(const button of pad){
   const direction=button.dataset.hold;
+  function press(id){
+    held.set(id,direction);
+    button.classList.add('held');stage.steer.add(direction);
+  }
   button.addEventListener('pointerdown',e=>{
     if(e.button!==0||!ready)return;
     e.preventDefault();
-    button.setPointerCapture(e.pointerId);held.set(e.pointerId,direction);
-    button.classList.add('held');stage.steer.add(direction);
+    canvas.focus({preventScroll:true});
+    button.setPointerCapture(e.pointerId);press(e.pointerId);
   });
-  const release=e=>{
-    if(!held.delete(e.pointerId)||[...held.values()].includes(direction))return;
+  const release=id=>{
+    if(!held.delete(id)||[...held.values()].includes(direction))return;
     button.classList.remove('held');stage.steer.delete(direction);
   };
-  for(const event of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(event,release);
+  for(const event of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(event,e=>release(e.pointerId));
+  button.addEventListener('keydown',e=>{
+    if(e.key!==' '&&e.key!=='Enter')return;
+    e.preventDefault();if(!e.repeat)press(button);
+  });
+  button.addEventListener('keyup',e=>{if(e.key===' '||e.key==='Enter')release(button)});
+  button.addEventListener('blur',()=>release(button));
 }
 document.addEventListener('visibilitychange',activity);
 window.addEventListener('blur',clearInput);
 window.addEventListener('resize',()=>{
   if(!ready)return;
-  // The renderer updates camera.aspect in its resize listener first.
-  queueMicrotask(()=>{if(lite)stage.resize();else if(stage.ctx.game.active)stage.ctx.game.fitChase(stage.ctx.game.launch);repaint=true});
+  // Wait for all resize listeners (including camera.aspect) to finish.
+  requestAnimationFrame(()=>{if(lite)stage.resize();else if(stage.ctx.game.active)stage.ctx.game.fitChase(stage.ctx.game.launch);repaint=true});
 });
 touch.addEventListener('change',()=>{if(ready)describe()});
 window.addEventListener('keydown',e=>{
@@ -245,7 +263,9 @@ function connect(surface){
   for(const name of ['pointercancel','lostpointercapture'])surface.addEventListener(name,e=>pointers.delete(e.pointerId));
   surface.addEventListener('wheel',e=>{
     if(!stage?.ctx?.game.active)return;
-    e.preventDefault();stage.ctx.game.zoom(e.deltaY);
+    const delta=cameraWheel(e);
+    if(!delta)return;
+    e.preventDefault();stage.ctx.game.zoom(delta);
   },{passive:false});
 }
 
