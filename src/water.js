@@ -314,14 +314,14 @@ const vertexShader = shared + /* glsl */`
     // attachment as the fragment pass. Keep a point sample in the river.
     float disk(vec3 p,vec2 axis){
       vec3 a=vec3(axis,0.),b=vec3(-axis.y,axis.x,0.);
-      return textureLod(sunlightDepth,p+a,0.)+textureLod(sunlightDepth,p-a,0.)
-            +textureLod(sunlightDepth,p+b,0.)+textureLod(sunlightDepth,p-b,0.);
+      return texture(sunlightDepth,p+a)+texture(sunlightDepth,p-a)
+            +texture(sunlightDepth,p+b)+texture(sunlightDepth,p-b);
     }
     float lakeSun(vec4 coord,float z){
       vec3 p=coord.xyz/coord.w;
       p.z+=directionalLightShadows[0].shadowBias;
       if(any(lessThan(p,vec3(0.)))||any(greaterThan(p,vec3(1.))))return 1.;
-      float lit=textureLod(sunlightDepth,p,0.);
+      float lit=texture(sunlightDepth,p);
       if(z>147.){
         #ifdef SIMPLE_SHADOW
           float wide=(lit+disk(p,vec2(.927,.375)*(.33/152.)))*.2;
