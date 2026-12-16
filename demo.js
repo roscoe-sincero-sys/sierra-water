@@ -12,7 +12,7 @@ const touch=matchMedia('(pointer:coarse), (hover:none), (max-width:640px)');
 if(window.parent!==window)document.body.classList.add('framed');
 const controller=new AbortController();
 let canvas=ui.scene,stage,ready=false,lite=false,raf=0,lost=false,last=0,sound=false,pending=null;
-let quietTimer,repaint=false,waiting=0,attempt=0;
+let quietTimer,repaint=false,waiting=0,attempt=0,slowFrames=0;
 function soundEngine(){return stage?.ctx?.audio||stage?.audio}
 function setSound(request){
   try{sound=!!soundEngine()?.setEnabled(request)}
@@ -39,7 +39,7 @@ function clearInput(){
   for(const button of pad)button.classList.remove('held');
 }
 function activity(){
-  cancelAnimationFrame(raf);raf=last=0;
+  cancelAnimationFrame(raf);raf=last=slowFrames=0;
   clearInput();
   const draw=ready&&!lost&&active();
   if(sound)soundEngine()?.setEnabled(draw);
@@ -65,7 +65,12 @@ function tick(now){
       if(story)readout();
       if(stage.ctx?.software){
         pending=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);gl.flush();
-        if(dt>.26&&stage.elapsed>1.2)ui.simple.hidden=false;
+      }
+      // A slow hardware driver may report WebGL support yet never
+      // reach a playable rate. Ignore isolated stalls at camera cuts.
+      if(!lite&&ui.simple.hidden){
+        slowFrames=dt>.135?slowFrames+1:Math.max(0,slowFrames-2);
+        if(slowFrames>=8)ui.simple.hidden=false;
       }
     }
     raf=requestAnimationFrame(tick);
@@ -80,6 +85,7 @@ function readout(){
     ui.toggle.textContent=label;ui.toggle.setAttribute('aria-label',label);
   }
   ui.again.hidden=s.time>=s.duration;
+  ui.nudges.hidden=stage.scene!=='race'||s.paused||s.finished;
   ui.view.textContent=s.wide?'Follow':'Wide';
   if(stage.scene==='drain'){
     if(!s.dirty)ui.waterline.value=String(100*s.fullness);
@@ -99,7 +105,8 @@ function describe(){
     free:lite?'Tap the water to make ripples':touch.matches?'Drag to look · Pinch to zoom · Tap for ripples':'Drag to look · WASD to move · Q / E for height'
   };
   const hint=hints[scene]||hints.free;
-  ui.hint.textContent=hint;
+  ui.hint.textContent=scene==='race'?'':hint;
+  ui.nudges.hidden=true;
   ui.cast.hidden=scene!=='cove';
   document.body.toggleAttribute('data-cove',scene==='cove');
   ui.throttle.textContent=scene==='kayak'?'Paddle':'Faster';
@@ -163,6 +170,8 @@ function gust(side,x=innerWidth*.5+side*90,y=innerHeight*.56){
 }
 
 ui.cast.onclick=cast;
+ui.nudgeLeft.onclick=()=>gust(-1);
+ui.nudgeRight.onclick=()=>gust(1);
 ui.again.onclick=()=>{stage.story.wide=false;stage.story.reset();describe()};
 ui.toggle.onclick=toggle;
 ui.view.onclick=toggleCamera;
@@ -273,7 +282,7 @@ function show(engine){
   stage=engine;
   connect(canvas);
   ui.gameplay.hidden=false;
-  ui.loading.hidden=true;ui.simple.hidden=true;
+  ui.loading.hidden=true;ui.simple.hidden=!stage.ctx?.software;
   ui.restore.hidden=!lite;
   ready=true;last=0;
   document.body.dataset.mode=lite?'2d':'3d';

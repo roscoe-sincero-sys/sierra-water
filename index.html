@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#132824">
-  <meta name="version" content="1.1.1">
+  <meta name="version" content="1.1.2">
   <title>Sierra Water</title>
   <link rel="stylesheet" href="./play.css">
 </head>
@@ -41,6 +41,11 @@
       <button id="again" aria-label="Restart scene">Replay</button>
       <button id="view" aria-label="Change camera">Wide</button>
       <label id="waterControl" hidden>Low<input type="range" id="waterline" aria-label="Lake level" min="0" max="100" step=".1" value="100">Full</label>
+    </div>
+    <div id="nudges" role="group" aria-label="Nudge the red boat" hidden>
+      <button id="nudgeLeft" aria-label="Nudge red boat left" aria-keyshortcuts="ArrowLeft A"><svg viewBox="0 0 24 24"><path d="M20 12H4m7 7-7-7 7-7"/></svg></button>
+      <span>Nudge red boat</span>
+      <button id="nudgeRight" aria-label="Nudge red boat right" aria-keyshortcuts="ArrowRight D"><svg viewBox="0 0 24 24"><path d="M4 12h16m-7 7 7-7-7-7"/></svg></button>
     </div>
     <span id="gust" hidden aria-hidden="true"></span>
   </div>

@@ -1,6 +1,6 @@
 import {clamp} from './world.js';
 import {lakeReveal} from './lake-reveal.js';
-import {paperRace} from './regatta.js';
+import {paperRace,releaseTime} from './regatta.js';
 import {cycleLength,levelTime} from './reservoir.js';
 import {revealTrack,raceTrack} from './film-track.js';
 import {solarPosition} from './solar.js';
@@ -15,10 +15,15 @@ export function createStory(ctx,feature){
   const isRace=feature==='race',duration=isRace?25:cycleLength;
   const cuts=isRace?[3.8,7.75,11.8,16.5,18.7,21.75]:[6.4,11.35,14.3,19.2];
   const scene=isRace?paperRace(ctx):lakeReveal(ctx);
-  let t=0,lastCut=-1,lastPuff=-1;
+  let t=0,lastCut=-1,lastPuff=-1,opening=0;
   const show={...scene,active:false,duration,feature,cuts,wide:false,distance:1,orbit:0,
     poseOverride:null,paused:false,dirty:true,
     get time(){return t},
+    get finished(){
+      if(!isRace)return t>=duration;
+      const b=scene.race.boats[0];
+      return !!b.rank||b.capsized||t>=duration;
+    },
     get fullness(){return isRace?null:1-scene.basin.drop.value/scene.basin.limit},
     setLevel(fraction){
       if(isRace||!Number.isFinite(fraction))return;
@@ -36,9 +41,11 @@ export function createStory(ctx,feature){
     // A gust on the selected side nudges the red fold. The current
     // and hull contacts take over again immediately after the impulse.
     nudge(side){
-      if(!isRace||this.paused||t<.55||t-lastPuff<.29)return false;
+      if(!isRace||this.paused||this.finished||!side||t-lastPuff<.29)return false;
+      // Accept a starting tap while the release rope is still up. Only
+      // the last direction counts, so a slow first frame cannot stack pushes.
+      if(t<releaseTime){opening=Math.sign(side);return true}
       const b=scene.race.boats[0];
-      if(b.rank||b.capsized)return false;
       lastPuff=t;
       const sign=side*(camera.matrixWorld.elements[0]>=0?1:-1);
       b.vx+=sign*2.3;b.spin+=sign*.76;
@@ -70,10 +77,10 @@ export function createStory(ctx,feature){
     },
     pause(setting){this.paused=!!setting},
     reset(){
-      lastCut=lastPuff=-1;
+      lastCut=lastPuff=-1;opening=0;
       this.orbit=0;this.distance=1;
       this.seek(0);this.pause(false);
-      scene.step(0);
+      scene.step(0,true);
     },
     advance(dt){
       t=Math.min(duration,t+dt);
@@ -88,6 +95,7 @@ export function createStory(ctx,feature){
       const lit=!isRace&&(this.wide||cut>0&&cut<4);
       params.solar=lit?sideLight:null;
       params.sunX=isRace?.418:-.31;params.sunY=isRace?.532:.347;
+      if(opening&&t>=releaseTime){this.nudge(opening);opening=0}
       scene.step(t);
       const pose=this.poseOverride??(isRace?raceTrack(t,scene.race.boats[0],this.wide):revealTrack(t,scene.basin.level,this.wide));
       let [x,y,z,u,v,w,fov]=pose;

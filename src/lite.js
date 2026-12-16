@@ -326,6 +326,7 @@ export function createLite(canvas){
         while(nudges.length&&nudges[nudges.length-1].time>this.time)nudges.pop();
         if(scene==='race')race(false);
       },
+      get finished(){return scene==='race'?finished:this.time>=this.duration},
       nudge(side){
         if(scene!=='race'||this.paused||finished||!side)return false;
         const when=Math.max(0,this.time-1.48);

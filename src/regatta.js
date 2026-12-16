@@ -112,9 +112,10 @@ export function paperRace(ctx){
   ctx.effects.group.add(contact);
   const matrix=new T.Matrix4(),attitude=new T.Euler(),size=new T.Vector3(),s={};
   let elapsed=0;
-  function step(t){
+  function step(t,restart=false){
     const raceTime=Math.max(0,t-releaseTime);
-    if(raceTime<elapsed-1e-7){race.reset();elapsed=0}
+    // An input on the exact release frame can change velocity at time zero.
+    if(restart||raceTime<elapsed-1e-7){race.reset();elapsed=0}
     race.update(raceTime-elapsed);
     elapsed=raceTime;
   }

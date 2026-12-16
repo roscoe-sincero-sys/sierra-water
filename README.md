@@ -26,13 +26,13 @@ Open the local address Vite prints. Run `npm test` for the numerical and gamepla
 
 | Input | What happens |
 | --- | --- |
-| W / S or ↑ / ↓ | Speed up or brake. On a phone, hold Faster or Brake |
+| W / S or ↑ / ↓ | Speed up or brake. You can also hold Faster, Paddle or Brake |
 | A / D or ← / → | Steer the runabout or kayak. Touch arrows work too |
 | Drag, pinch or Shift + scroll | Look around and zoom the 3D camera. Scroll normally or swipe up over the water to reach the Patch activities |
 | Tap the water | Make a ripple |
 | 1–5 | Willow Cove, river mouth, open lake, kayak or runabout |
 | 6 | Drain the lake. Drag the slider toward Low or Full to set the water level |
-| 7 | Race 1,000 paper boats. Tap either side of the water or press ← / → to nudge the red boat |
+| 7 | Race 1,000 paper boats. Use the arrows beside **Nudge red boat**, tap either side of the water or press ← / → |
 | Space / V | Pause or play a time lapse or race. V switches between tracking and overhead cameras in 3D |
 | WASD / Q and E | In the free views, move the camera and adjust height |
 | T / R / M / H | Change light, restart the current activity, toggle sound or show the current hint |

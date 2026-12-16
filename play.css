@@ -41,6 +41,10 @@ kbd{font:650 12px/1.1 ui-monospace,monospace;padding:3px 5px;border-radius:5px;b
 #result{font-weight:600;color:#ffdc9f;white-space:nowrap;line-height:22px}
 #waterControl{position:fixed;bottom:var(--bottom);left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;background:#041b1ecd;font-size:12px;border-radius:30px;padding:2px 15px;width:min(88%,510px)}
 #waterline{accent-color:var(--gold);cursor:ew-resize;touch-action:none;margin:0;height:36px;flex:1;min-width:0}
+#nudges{position:absolute;left:50%;bottom:var(--bottom);transform:translateX(-50%);display:flex;align-items:center;gap:11px;border-radius:32px;background:var(--glass);white-space:nowrap;font-size:13px}
+#nudges button{width:44px;height:44px;padding:0;background:#ffffff14;color:var(--gold)}
+#nudges button:hover{background:#ffffff28}
+#nudges button:active{background:var(--gold);color:#132622}
 #instruction{width:max-content}
 body[data-story=drain] #instruction{bottom:calc(var(--bottom) + 45px)}
 #gust{position:absolute;width:40px;height:40px;border:2px solid white;border-radius:50%;animation:gust .4s ease-out both}
