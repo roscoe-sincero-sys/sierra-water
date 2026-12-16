@@ -26,7 +26,7 @@ npm ci
 npm run dev
 ```
 
-Open the local address Vite prints. Run `npm test` for the numerical and gameplay tests. Run `npm run build` then `npm run preview` to try the production build.
+Open the local address Vite prints. Use Node 24 or newer for `npm test` so the half-float tests can use `Float16Array`. Run `npm run build` then `npm run preview` to try the production build.
 
 **Cast off** or press **W** to leave the mooring. The runabout cruises on its own once released. On Patch, use **Activity** below the water to change scenes. Tap **Sound** for stereo lake and kayak audio.
 
@@ -43,7 +43,11 @@ Open the local address Vite prints. Run `npm test` for the numerical and gamepla
 | WASD / Q and E | In the free views, move the camera and adjust height |
 | T / R / M / H | Change light, restart the current activity, toggle sound or show the current hint |
 
-On devices where WebGL 2 cannot start, the demo switches to [an illustrated 2D version](src/lite.js) with simpler motion, touch steering, sound and both activities. Open `?lite` to test it. 3D uses smaller local textures on mobile and tests the first visible frame before reporting ready. Audio is opt-in and the demo remains playable if the recordings cannot be decoded.
+The demo starts in 3D. On browsers with parallel shader compilation, the river starts with lighter shading and gains full detail as the GPU finishes. The water, boat and camera keep moving through the change. If a driver rejects the extra detail, you can keep playing in 3D.
+
+If loading takes a while, choose **Keep waiting** or **Try lighter 3D**. Sierra automatically retries a failed WebGL startup or shader link once with smaller render targets. After that, check that your browser supports WebGL 2 and graphics acceleration is enabled, then use **Retry 3D**. During slow play, **Use lighter 3D** reduces resolution without restarting your activity. Only an explicit `?lite` link opens the [illustrated 2D version](src/lite.js).
+
+For a release check, run `npm run build` and `pch check --seconds 45`. Inspect the last screenshot for live water and the boat controls. The opening lake image can appear before WebGL is ready. In `pch dev`, try casting off, moving the lake slider and steering the red boat. Audio is opt-in.
 
 ## Use the complete scene
 
@@ -71,7 +75,7 @@ Size the canvas with CSS and set `touch-action: none` for touch gestures. See [d
 
 | API | Meaning |
 | --- | --- |
-| `createSierra(canvas, {progress, worker, canDraw, signal})` | Returns a promise. Optional hooks report loading progress and gate warm-up draws. An abort signal can cancel startup. Pass `worker: false` to step all physics on the main thread. |
+| `createSierra(canvas, {progress, worker, canDraw, signal, progressive, conserve})` | Returns a promise. Optional hooks report loading progress and gate warm-up draws. An abort signal can cancel startup. Pass `worker: false` to step all physics on the main thread. The demo uses `progressive: true` to start playing while the full shader compiles. Use `conserve: true` to stay in lighter 3D. |
 | `set({scene, light, wind, flow, clarity, polar})` | Partial update. View options are `cove`, `inlet`, `lake`, `kayak`, `cruise`, `drain`, `race`. Choose `flow: 30` for the featured race. Light options are `morning`, `noon`, `dusk`. Wind is 0–150%, flow is 24–120 m³/s, clarity is 40–160%. |
 | `frame(dt)` | Advance and draw once. Seconds are capped at 0.08 to bound recovery after a pause. |
 | `ripple(u, v)` | Cast a ray through normalized canvas coordinates, measured from the top left. Returns whether it touched visible water. |

@@ -109,7 +109,7 @@ export function createNavigation(ctx,canvas) {
       const p=camera.position;
       return poolMargin(p.x,p.z)>0||(api.index===0&&p.z<159);
     },
-    steer,clearInput:clear};
+    steer,clearInput:clear,detach};
   const portrait=()=>api.bank?1-smooth(.55,1.15,camera.aspect):0;
   function fov(){
     const base=api.bank?bankView.fov+11*portrait():views[api.index].fov;
@@ -164,12 +164,19 @@ export function createNavigation(ctx,canvas) {
   }
   const blocked=()=>ctx.feature?.active||ctx.study?.active||ctx.tour?.active||ctx.game?.active||document.querySelector('dialog[open]');
   function clear(){keys.clear();touch.clear();steer.clear();orbit=null;pan.set(0,0,0);}
-  window.addEventListener('blur',clear);
-  window.addEventListener('keydown',e=>{
-    if(ctx.feature?.active||ctx.study?.active||e.ctrlKey||e.metaKey||e.altKey||e.target.matches('input,select,textarea'))return;
+  function press(e){
+    if(ctx.feature?.active||ctx.study?.active||e.ctrlKey||e.metaKey||e.altKey||e.target.matches?.('input,select,textarea'))return;
     keys.add(e.key.toLowerCase());
-  });
-  window.addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));
+  }
+  const release=e=>keys.delete(e.key.toLowerCase());
+  window.addEventListener('blur',clear);
+  window.addEventListener('keydown',press);
+  window.addEventListener('keyup',release);
+  function detach(){
+    window.removeEventListener('blur',clear);
+    window.removeEventListener('keydown',press);
+    window.removeEventListener('keyup',release);
+  }
   canvas.addEventListener('pointerdown',e=>{
     if(blocked()) return;
     canvas.focus({preventScroll:true});

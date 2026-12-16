@@ -47,10 +47,10 @@ export function reflectedCamera(camera, mirror, matrix, below, height, split) {
   if(!below&&scale>0&&Number.isFinite(scale))return height-margin;
 }
 
-export function createStage(canvas,renderer) {
+export function createStage(canvas,renderer,conserve=false) {
   const query=new URLSearchParams(location.search);
   // Only the depth-free final lens pass draws to the default framebuffer.
-  renderer??=new T.WebGLRenderer({canvas,powerPreference:'high-performance',antialias:false,alpha:false,depth:false});
+  renderer??=new T.WebGLRenderer({canvas,powerPreference:conserve?'default':'high-performance',antialias:false,alpha:false,depth:false});
   const gl=renderer.getContext(), debug=gl.getExtension('WEBGL_debug_renderer_info');
   const transientDepth=[gl.DEPTH_ATTACHMENT];
   const software=debug && /swiftshader|llvmpipe|software/i.test(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL));
@@ -60,7 +60,7 @@ export function createStage(canvas,renderer) {
   const constrained=compact||navigator.maxTouchPoints>1||navigator.hardwareConcurrency<=4||
     (navigator.deviceMemory||8)<=4||renderer.capabilities.maxTextureSize<8192||
     !renderer.extensions.has('EXT_color_buffer_float');
-  const low=(window.patch?.quality==="low"||window.patch?.quality==="medium") || query.has('low') || (!query.has('high') && (software || constrained));
+  const low=conserve || (window.patch?.quality==="low"||window.patch?.quality==="medium") || query.has('low') || (!query.has('high') && (software || constrained));
   const lens=createLens(renderer,low);
   const scene=new T.Scene();
   const camera=new T.PerspectiveCamera(54,1,.12,1400);
@@ -125,7 +125,7 @@ export function createStage(canvas,renderer) {
   let dirty=true,shadowZ=Infinity,prevView='',lastRefresh=-100;
   let lastFilm=0,lastDamp=0;
   let underway=false,moving=false, motionUntil=0, lastMirror=-1, lastRevision=-1, frame=0;
-  let scale=1,est=16.7,sinceResize=0,pressure=0;
+  let scale=1,qualityScale=1,est=16.7,sinceResize=0,pressure=0;
   const adaptive=!query.has('fixed') && !query.has('manual');
   // Distinguish a new view (one expensive frame) from sustained motion.
   // Switch resolution in steps with a long cooldown to avoid reallocating
@@ -148,13 +148,13 @@ export function createStage(canvas,renderer) {
     const full=adaptive&&!query.has('high')?2073600:3200000;
     const pixels=query.has('fixed')?3200000:software?195000:low?680000:full;
     const hostLimit=window.patch?.quality==="low" ? .75 : window.patch?.quality==="medium" ? 1 : 2;
-    const ratio=scale*Math.min(hostLimit,devicePixelRatio,Math.sqrt(pixels/Math.max(1,w*h)));
+    const ratio=qualityScale*scale*Math.min(hostLimit,devicePixelRatio,Math.sqrt(pixels/Math.max(1,w*h)));
     camera.aspect=w/h;
     camera.updateProjectionMatrix();
     renderer.setSize(Math.round(w*ratio),Math.round(h*ratio),false);
     // At lower adaptive resolutions, reuse the existing resize to remove
     // the extra terrain samples and shrink the mirror. The grid is unchanged.
-    const samples=low||!query.has("high")||scale<.94||underway?0:2;
+    const samples=low||!query.has("high")||qualityScale*scale<.94||underway?0:2;
     if(refraction.samples!==samples){
       refraction.dispose();
       refraction.samples=samples;
@@ -165,13 +165,17 @@ export function createStage(canvas,renderer) {
     refraction.setSize(canvas.width,canvas.height+extra);
     terrainScale.value=extra?canvas.height/refraction.height:1;
     lens.resize(canvas.width,canvas.height);
-    const mirrorScale=low || scale<.88 ? .38 : .55;
+    const mirrorScale=low || qualityScale*scale<.88 ? .38 : .55;
     reflection.setSize(Math.ceil(canvas.width*mirrorScale),Math.ceil(canvas.height*mirrorScale));
     if(!low)vessel.setSize(Math.ceil(canvas.width*.329),Math.ceil(canvas.height*.329));
     sinceResize=pressure=0;
     dirty=true;
   }
   resize();
+  function reduceResolution(){
+    qualityScale=.75;
+    resize();
+  }
   window.addEventListener('resize',resize);
   function detach(){
     window.removeEventListener('resize',resize);
@@ -332,5 +336,5 @@ export function createStage(canvas,renderer) {
     }
     landscape.group.visible=forest.group.visible=sky.visible=true;
   }
-  return {renderer,detach,camera,scene,sunDepth,low,advanced:!low&&type===T.HalfFloatType,software,sunDir,sunWater,reflection,refraction,draw,invalidate,resize,measure};
+  return {renderer,detach,camera,scene,sunDepth,low,advanced:!low&&type===T.HalfFloatType,software,sunDir,sunWater,reflection,refraction,draw,invalidate,resize,reduceResolution,measure};
 }

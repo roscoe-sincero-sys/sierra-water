@@ -1,6 +1,7 @@
 // A complete Three.js stage. For just the physics import createHydro from
 // hydro.js. The engine below has no dependency on Patch or its controls.
 import * as T from 'three';
+import {queuePrograms,surfaceUpgrade} from './graphics.js';
 import BedWorker from './bed.worker.js?worker';
 import {createReservoir} from './reservoir.js';
 import {createStory} from './story.js';
@@ -10,7 +11,7 @@ import {createNavigation} from './views.js';
 import {createLandscape} from './landscape.js';
 import {createForest} from './forest.js';
 import {createAquatic} from './aquatic.js';
-import {createWater} from './water.js';
+import {createWater,prepareSurface} from './water.js';
 import {createGame} from './kayak.js';
 import {createEffects} from './effects.js';
 import {createAudio} from './audio.js';
@@ -46,24 +47,34 @@ async function finishWarmFrame(gl,signal){
 export const scenes=['cove','inlet','lake','kayak','cruise','drain','race'];
 export const lights=['morning','noon','dusk'];
 
-export async function createSierra(canvas,{progress=()=>{},worker=true,canDraw=()=>true,signal}={}){
+export async function createSierra(canvas,{progress=()=>{},worker=true,canDraw=()=>true,signal,progressive=false,conserve=false}={}){
   function check(){if(signal?.aborted)throw new DOMException('Stopped','AbortError')}
   const report=async (n,label)=>{check();progress(n,label);await nextTask();check()};
   await report(.05,'Setting up WebGL');
-  const ctx=createStage(canvas);
+  const ctx=createStage(canvas,undefined,conserve);
   const {camera,renderer}=ctx;
+  ctx.progressive=progressive||conserve;
+  const parallel=renderer.extensions.has('KHR_parallel_shader_compile');
+  let upgrade=null,shaderFailure=false;
+  function resetPrograms(){
+    shaderFailure=false;
+    upgrade?.reset();
+  }
+  canvas.addEventListener('webglcontextlost',resetPrograms);
   function dispose(){
+    canvas.removeEventListener('webglcontextlost',resetPrograms);
+    ctx.nav?.detach?.();
     ctx.sim?.background(null);
     ctx.detach();
     ctx.audio?.setEnabled(false);
+    // Forced loss can synchronously wait for the driver's entire shader
+    // queue. Let the browser retire an abandoned, still-compiling canvas.
+    const release=!renderer.getContext().isContextLost()&&renderer.info.programs.every(p=>!p.program||p.isReady());
     renderer.dispose();
-    if(!renderer.getContext().isContextLost())renderer.forceContextLoss();
+    if(release)renderer.forceContextLoss();
   }
   signal?.addEventListener('abort',dispose,{once:true});
-  // WebGL shader failures otherwise surface as a blank scene. Let the
-  // player keep the current scene in the lightweight renderer instead.
-  let shaderFailure=false;
-  renderer.debug.onShaderError=()=>{shaderFailure=true};
+  renderer.debug.onShaderError=gl=>{if(!gl.isContextLost())shaderFailure=true};
   const motion=matchMedia('(prefers-reduced-motion: reduce)');
   ctx.reducedMotion=motion.matches;
   const params=ctx.params={flow:1,speed:1,sediment:1,fromLake:true,wind:.5,weather:'morning',
@@ -85,6 +96,13 @@ export async function createSierra(canvas,{progress=()=>{},worker=true,canDraw=(
   }
   const nav=ctx.nav=createNavigation(ctx,canvas);
   nav.go(3);
+  const surface=prepareSurface(ctx);
+  if(canDraw()&&!renderer.getContext().isContextLost()){
+    // Overlap the longest shader with terrain generation and texture
+    // downloads. warmMaterials checks the cached link on the actual tiles.
+    queuePrograms(ctx,[new T.Mesh(undefined,surface.starter)]);
+    renderer.getContext().flush();
+  }
   await report(.22,'Growing the valley');
   ctx.landscape=createLandscape(ctx);
   await report(.28,'Planting the pines');
@@ -92,7 +110,7 @@ export async function createSierra(canvas,{progress=()=>{},worker=true,canDraw=(
   ctx.aquatic=createAquatic(ctx);
   ctx.landscape.group.add(ctx.aquatic.group);
   await report(.36,'Preparing the water');
-  ctx.water=createWater(ctx);
+  ctx.water=createWater(ctx,surface);
   const game=ctx.game=createGame(ctx,nav);
   ctx.effects=createEffects(ctx);
   ctx.audio=createAudio(ctx);
@@ -157,6 +175,7 @@ export async function createSierra(canvas,{progress=()=>{},worker=true,canDraw=(
   function frame(seconds){
     if(!Number.isFinite(seconds))throw new TypeError('A finite timestep in seconds is required');
     check();
+    upgrade?.update();
     const dt=story?.paused?0:Math.min(.08,Math.max(0,seconds));
     if(dt>0)ctx.measure(dt*1000);
     if(!story)nav.update(dt);
@@ -173,7 +192,7 @@ export async function createSierra(canvas,{progress=()=>{},worker=true,canDraw=(
     if(story)story.sync(story.time);
     ctx.audio.update(dt,time);
     ctx.draw(ctx,time);
-    if(shaderFailure)throw Error('The graphics driver could not compile the water shaders.');
+    if(shaderFailure)throw Object.assign(Error('The water shaders could not compile.'),{kind:'shader'});
   }
   function ripple(u,v){
     // Raymarch the same surface profile used for buoyancy. Reject hits
@@ -211,23 +230,37 @@ export async function createSierra(canvas,{progress=()=>{},worker=true,canDraw=(
       check();await new Promise(resolve=>setTimeout(resolve,100));
     }
   }
-  for(const [group,fraction,label] of [
-    [ctx.landscape.group,.45,'Shading granite'],
-    [ctx.forest.group,.56,'Lighting the forest'],
-    [ctx.water.group,.67,'Compiling reflections']
-  ]){
-    await report(fraction,label);
-    await waitForGraphics();
-    const oldTarget=renderer.getRenderTarget();
-    try{
-      renderer.setRenderTarget(ctx.refraction);
-      if(renderer.extensions.has('KHR_parallel_shader_compile')){
-        await renderer.compileAsync(group,camera,ctx.scene);
-      }else{
-        renderer.compile(group,camera,ctx.scene);
+  async function warmMaterials(){
+    for(;;){
+      await waitForGraphics();
+      check();
+      // Submit the expensive surface first and overlap it with the other
+      // materials. Release the render target before yielding to the page.
+      const poll=queuePrograms(ctx,[ctx.water.group,ctx.landscape.group,ctx.forest.group,game.group,ctx.effects.group]);
+      await report(.67,'Compiling reflections');
+      let state;
+      while((state=poll())==='pending'){
+        await new Promise(resolve=>setTimeout(resolve,16));
+        check();
       }
-    }finally{renderer.setRenderTarget(oldTarget)}
+      if(state==='lost')continue;
+      if(state==='failed')throw Object.assign(Error('The water shaders could not compile.'),{kind:'shader'});
+      break;
+    }
   }
+  await report(.45,'Shading the valley');
+  // Compile the activities alongside the cove so a first click doesn't
+  // have to wait behind the full water shader on the driver's queue.
+  // The lighter retry keeps its smaller, on-demand working set.
+  if(progressive&&!conserve&&!ctx.software){
+    for(const name of ['drain','race']){
+      const activity=createStory(ctx,name);
+      activity.enable(false);
+      stories.set(name,activity);
+      await report(name==='drain'?.53:.59,name==='drain'?'Filling the lake':'Folding the boats');
+    }
+  }
+  await warmMaterials();
   // One visible frame. Drawing the whole valley for four viewpoints
   // before accepting any input used to rebuild the targets repeatedly.
   await report(.81,'Lighting Willow Cove');
@@ -243,7 +276,18 @@ export async function createSierra(canvas,{progress=()=>{},worker=true,canDraw=(
     ctx.resize();
   }
   check();
-  return {ctx,frame,set,cast,ripple,dispose,steer:nav.steer,
+  // Without a non-blocking completion query, stay on the lighter pass.
+  if(progressive&&!conserve&&parallel)upgrade=surfaceUpgrade(ctx);
+  return {ctx,frame,set,cast,ripple,dispose,warmMaterials,steer:nav.steer,
+    refreshDetail:()=>upgrade?.update(),
+    reduceDetail(){
+      // Retain the current context, activity and input. A second renderer
+      // could block behind the first renderer's unfinished shader.
+      upgrade?.reset();
+      upgrade=null;
+      ctx.reduceResolution();
+      ctx.invalidate(true);
+    },
     get scene(){return scene},get story(){return story},recenter(){place(scene)},
     get elapsed(){return time},
     resize(){ctx.resize();if(game.active)game.fitChase(game.launch);if(story)story.dirty=true;ctx.invalidate(true)}};

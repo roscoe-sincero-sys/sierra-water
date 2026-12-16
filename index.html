@@ -4,15 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#132824">
-  <meta name="version" content="1.2.0">
+  <meta name="version" content="1.2.1">
   <title>Sierra Water</title>
   <link rel="stylesheet" href="./play.css">
 </head>
 <body>
   <canvas id="scene" tabindex="0" aria-label="Willow Cove. Drag to look. Tap the water to make ripples. Press W or cast off to drive."></canvas>
   <div id="loading" role="status"><span id="phase">Opening Willow Cove</span><progress max="1" value=".03"></progress></div>
-  <button id="simple" hidden>Play in 2D now</button>
-  <button id="restore" hidden>2D view · Retry 3D</button>
+  <button id="simple" hidden>Use lighter 3D</button>
+  <button id="restore" hidden>Switch to 3D</button>
+  <section id="recovery" role="alert" aria-label="3D graphics" hidden>
+    <p id="problem"></p>
+    <div><button id="wait" hidden>Keep waiting</button><button id="retry">Retry 3D</button></div>
+  </section>
   <div id="gameplay" hidden>
     <button id="listen" aria-label="Turn sound on" aria-pressed="false" title="Sound (M)">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4 5.5 9H2v6h3.5l5.5 5Z"/><path class="off" d="m16 9 6 6m0-6-6 6"/><path class="on" d="M15 8a5 5 0 0 1 0 8m3-11a9 9 0 0 1 0 14"/></svg>
@@ -49,7 +53,7 @@
     </div>
     <span id="gust" hidden aria-hidden="true"></span>
   </div>
-  <div id="error" role="alert" hidden><span>Couldn’t start Sierra.</span><button onclick="location.reload()">Try again</button></div>
+  <div id="error" role="alert" hidden><span>Couldn’t start Sierra.</span><button id="reload">Try again</button></div>
   <script type="module" src="./demo.js"></script>
 </body>
 </html>

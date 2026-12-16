@@ -29,7 +29,7 @@ import { makeWind } from './capillary.js';
 import { breeze, gravityHeight, gravityGLSL } from './breeze.js';
 import { windExposure } from './fetch.js';
 import { buildShoal, shoalGLSL, windX, windZ } from './shoal.js';
-import { makeFoam } from './foam.js';
+import { makeFoam, supportsFoam } from './foam.js';
 import { makeStones, stoneGLSL } from './stones.js';
 import { createRain } from './rain.js';
 import { makeWake,wakeCoordGLSL } from './wake.js';
@@ -284,7 +284,10 @@ const shared = /* glsl */`
   ${wakeCoordGLSL}
   varying vec2 vHull;
   uniform float clock, sheetClock, windForce;
-  #ifdef SIMPLE_SHADOW
+  #ifdef STARTER_WATER
+    // Compile just the existing 3D motion path for the first frames.
+    const bool moving=true;
+  #elif defined(SIMPLE_SHADOW)
     uniform bool moving;
   #else
     // The coarse moving camera path is exclusive to Economy. Let the
@@ -1612,34 +1615,61 @@ const fragmentShader = shared + /* glsl */`
 import {createRapidVolume} from './rapid-volume.js';
 import { fallsGLSL, makeJets } from './falls.js';
 
-export function createWater(ctx) {
+// The GPU can begin linking as soon as the simulation features are known.
+// Attach the maps to these same uniforms later, before the first draw.
+export function prepareSurface(ctx){
+  const {renderer,low,sim}=ctx;
+  const wind=makeWind(renderer,low,ctx.software);
+  const shoal=wind.height&&!low?buildShoal():null;
+  const volume=low?null:makePoolVolume(sim);
+  const uniforms=THREE.UniformsUtils.merge([THREE.UniformsLib.fog,THREE.UniformsLib.lights]);
+  const defines={};
+  if(supportsFoam(renderer))defines.HISTORY=1;
+  if(low)defines.SIMPLE_SHADOW=1;
+  if(wind.height)defines.SPECTRAL=1;
+  if(shoal)defines.SHOAL=1;
+  if(volume)defines.PLUNGE=1;
+  if(renderer.extensions?.has?.('EXT_color_buffer_float'))defines.PORT_NORMAL=1;
+  if(sim.reservoir)defines.RESERVOIR=1;
+  const common={fog:true,lights:true,side:THREE.DoubleSide,uniforms};
+  const detail=new THREE.ShaderMaterial({
+    ...common,name:'Advected river',vertexShader,fragmentShader,defines
+  });
+  // Sample the same filtered depth attachment as trees and granite.
+  softenSun(detail,ctx.sunDepth,low,true);
+  const starter=ctx.progressive?new THREE.ShaderMaterial({
+    ...common,name:'Starting river',
+    vertexShader:detail.vertexShader,fragmentShader:detail.fragmentShader,
+    defines:{...defines,STARTER_WATER:1}
+  }):detail;
+  return {wind,shoal,volume,uniforms,detail,starter};
+}
+
+export function createWater(ctx,prepared=prepareSurface(ctx)) {
   const {scene, camera, renderer, sim, params, sunDir, reflection, refraction, low} = ctx;
+  const {wind,shoal,volume,uniforms,detail,starter}=prepared;
   const group = new THREE.Group();
   group.name = 'River';
   const stones=makeStones(ctx,group);
   const surface = surfaceAtlas();
-  const wind = makeWind(renderer,low,ctx.software);
   const turn = breeze(params);
-  const shoal = wind.height && !low ? buildShoal() : null;
   // Only the fine lake grid resolves these transverse wavelengths.
   const lake=shoal?lakeSwell():null;
   const crossing=lake&&crossingContact(lake,shoal);
   const packets=makePackets();
   const local = makeWake(renderer, low, sim);
   const field = flowMap(sim, renderer);
-  const volume = low?null:makePoolVolume(sim);
   const stage=stageProfile(sim);
   const cloud=createSilt(ctx,surface);
   const froth=renderer.setRenderTarget?new THREE.TextureLoader(ctx.assets).load(globalThis.sierraMaps?.['froth.webp']??'./terrain/froth.webp'):surface;
   froth.wrapS=froth.wrapT=THREE.RepeatWrapping;
   froth.anisotropy=low?1:2;
-  const uniforms = {
+  Object.assign(uniforms,{
     ...cloud.uniforms,...lake?.uniforms,
     ...stones.uniforms, ...stage.uniforms, wavePackets:packets.uniform,rollerPace:packets.pace,
     floatPair:{value:new THREE.Vector4(0,-1e4,0,-1e4)},
     portPlane:{value:new Float32Array(3)},sheetClock:{value:0}, fallLift:{value:new THREE.Vector2()},
     frothMap:{value:froth},foamHistory:{value:null},foamBand:{value:new THREE.Vector2(-232,192)},
-    ...THREE.UniformsUtils.merge([THREE.UniformsLib.fog, THREE.UniformsLib.lights]),
     rapidCamera:{value:false},submerged:{value:false},waterline:{value:false},moving: {value: false}, clock: {value: 0}, discharge: {value: params.flow}, mode: {value: 0},
     sunDir: {value: sunDir}, sunWater:ctx.sunWater, atlas: {value: surface},
     windMap: {value: wind.texture}, windForce: {value:1}, windHeight:{value:wind.height||null},
@@ -1659,7 +1689,7 @@ export function createWater(ctx) {
     sceneColor: {value: refraction.texture}, sceneDepth: {value: refraction.depthTexture},
     lipToe: {value: new THREE.Vector2(LIP,TOE)}, ends: {value: new THREE.Vector2(ZMIN,ZMAX)},
     sillWidth: {value: width(LIP)}
-  };
+  });
   const skyline=createSkyline(ctx.forest?.crowns,ctx.landscape?.ledgeAt);
   uniforms.skyline=skyline.profile;
   const rain=createRain(ctx,uniforms);
@@ -1667,22 +1697,14 @@ export function createWater(ctx) {
   uniforms.rainMap=rain.map;
   const aeration=makeFoam(ctx,uniforms,volume);
   coupleReturn(ctx,uniforms);
-  const material = new THREE.ShaderMaterial({
-    name: 'Advected river', fog: true, lights: true,
-    uniforms, vertexShader, fragmentShader, defines: {...(aeration?{HISTORY:1}:{}),...(low?{SIMPLE_SHADOW:1}:{}),...(wind.height?{SPECTRAL:1}:{}),...(shoal?{SHOAL:1}:{}),...(volume?{PLUNGE:1}:{}),...(renderer.extensions?.has?.("EXT_color_buffer_float")?{PORT_NORMAL:1}:{})},
-    side: THREE.DoubleSide
-  });
-  // Sample the same filtered depth attachment as trees and granite. On
-  // High four bilinear comparisons reproduce the software PCF kernel.
   const drainTiles=sim.reservoir?outletTiles(low):null;
   if(sim.reservoir){
     uniforms.foldPose={value:new THREE.Vector4(0,0,0,0)};
     uniforms.intakeEye={value:new THREE.Vector4(0,0,0,1)};
     uniforms.intake={value:new THREE.Vector2(0,0)};
     uniforms.lakeDrop=sim.reservoir.drop;
-    material.defines.RESERVOIR=1;
   }
-  softenSun(material,ctx.sunDepth,low,true);
+  let material=starter;
   const columns = low ? 58 : 144;
   // Maximum travel from the bounded orbital term in the vertex shader.
   const reaches = createReachCuller(camera,renderer.domElement,aeration?maxRollerShift:0,sim.reservoir?.limit);
@@ -1723,6 +1745,15 @@ export function createWater(ctx) {
   group.add(jets);
   const crowns=makeCrowns(ctx,uniforms,aeration,group,crestAt);
   scene.add(group);
+  // A compile-only mesh with the same attributes as the rendered river.
+  const detailMesh=ctx.progressive?new THREE.Mesh(sheet.geometry,detail):null;
+  function useDetail(enabled){
+    const next=enabled?detail:starter;
+    if(material===next)return;
+    for(const child of group.children)if(child.material===material)child.material=next;
+    refine?.setMaterial(next);
+    material=next;
+  }
   function update(dt,time) {
     const swirl=sim.reservoir?.swirl;
     if(drainTiles){
@@ -1869,7 +1900,7 @@ export function createWater(ctx) {
   // guard before the stage asks. Include the launch refinement, which
   // shares this material but has independent visibility.
   const reflects=mesh=>mesh.visible&&mesh.material===material;
-  return {group,get mirrorVisible(){return group.children.some(reflects);},get rapids(){return ctx.chute?rapid:null;},volume,update,setMoving,invalidate,splash:stones.splash,clearStones:stones.clear, atlas:surface, wind, shoal, lake, crossing, headSea:turn.headSea, cloud, primaryAt, surfaceAt, crestAt, refine, packetUniform:packets.uniform,
+  return {group,detailMesh,useDetail,get mirrorVisible(){return group.children.some(reflects);},get rapids(){return ctx.chute?rapid:null;},volume,update,setMoving,invalidate,splash:stones.splash,clearStones:stones.clear, atlas:surface, wind, shoal, lake, crossing, headSea:turn.headSea, cloud, primaryAt, surfaceAt, crestAt, refine, packetUniform:packets.uniform,
           stir:(...args)=>stirPatch(sim,...args),
           wakeMap:local.map, wakeRegion:local.region, wakeResidual:local.residual, hullPose:uniforms.hullPose, foldPose:uniforms.foldPose,
           motor:uniforms.motor,discharge:uniforms.discharge,inspectWake:local.inspect,

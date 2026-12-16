@@ -227,5 +227,9 @@ export function wakeDetail(group,material){
     }
     grid.show(n,count);
   }
-  return {add,update,blend,get mesh(){return grid?.mesh}};
+  function setMaterial(next){
+    material=next;
+    if(grid)grid.mesh.material=next;
+  }
+  return {add,update,blend,setMaterial,get mesh(){return grid?.mesh}};
 }

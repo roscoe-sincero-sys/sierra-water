@@ -1,6 +1,6 @@
 {
   "project": "rehan/sierra-water",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "channel": "public",
   "files": "dist",
   "recipe": {

@@ -1,6 +1,5 @@
 import {patchBlock} from './patch-block.js';
 import project from './patch.json';
-import {createLite} from './src/lite.js';
 import {cameraWheel,embeddedPage} from './src/embed-input.js';
 
 const ui=Object.fromEntries([...document.querySelectorAll('[id]')].map(node=>[node.id,node]));
@@ -10,9 +9,9 @@ const scenes=['cove','inlet','lake','kayak','cruise','drain','race'];
 const lights=['morning','noon','dusk'];
 const touch=matchMedia('(pointer:coarse), (hover:none), (max-width:640px)');
 if(window.parent!==window)document.body.classList.add('framed');
-const controller=new AbortController();
+let controller,watchdog,conserve=false,connected=false,restoring=false;
 let canvas=ui.scene,stage,ready=false,lite=false,raf=0,lost=false,last=0,sound=false,pending=null;
-let quietTimer,repaint=false,waiting=0,attempt=0,slowFrames=0;
+let quietTimer,repaint=false,waiting=0,slowFrames=0,queuedControls=null;
 function soundEngine(){return stage?.ctx?.audio||stage?.audio}
 function setSound(request){
   try{sound=!!soundEngine()?.setEnabled(request)}
@@ -59,7 +58,9 @@ function tick(now){
     const dt=last?Math.max(0,now-last)*.001:0;
     last=now;
     const story=stage.story;
-    if(!story?.paused||repaint||story.dirty){
+    // A paused activity still gets one repaint when its full water pass
+    // finishes compiling. Its clock and the selected lake level stay put.
+    if(!story?.paused||repaint||story.dirty||stage.refreshDetail?.()){
       repaint=false;
       stage.frame(dt);
       if(story)readout();
@@ -68,13 +69,13 @@ function tick(now){
       }
       // A slow hardware driver may report WebGL support yet never
       // reach a playable rate. Ignore isolated stalls at camera cuts.
-      if(!lite&&ui.simple.hidden){
+      if(!lite&&!conserve&&ui.simple.hidden){
         slowFrames=dt>.135?slowFrames+1:Math.max(0,slowFrames-2);
         if(slowFrames>=8)ui.simple.hidden=false;
       }
     }
     raf=requestAnimationFrame(tick);
-  }catch(error){fallback(error)}
+  }catch(error){failed(error)}
 }
 function readout(){
   const s=stage.story;
@@ -130,7 +131,12 @@ function describe(){
   repaint=true;
 }
 function change(values,report=true){
-  if(!ready)return;
+  if(!ready){
+    // The parent can still send controls while the device reconnects.
+    // Reapply only the changes so an unchanged activity keeps its time.
+    if(stage)queuedControls={...queuedControls,...values};
+    return;
+  }
   if(values.scene)clearInput();
   // Switching through Patch's single Activity selector should give a
   // complete course even if a previous slider left the river in flood.
@@ -213,7 +219,7 @@ window.addEventListener('blur',clearInput);
 window.addEventListener('resize',()=>{
   if(!ready)return;
   // Wait for all resize listeners (including camera.aspect) to finish.
-  requestAnimationFrame(()=>{if(lite)stage.resize();else if(stage.ctx.game.active)stage.ctx.game.fitChase(stage.ctx.game.launch);repaint=true});
+  requestAnimationFrame(()=>{if(!ready)return;if(lite)stage.resize();else if(stage.ctx.game.active)stage.ctx.game.fitChase(stage.ctx.game.launch);repaint=true});
 });
 touch.addEventListener('change',()=>{if(ready)describe()});
 window.addEventListener('keydown',e=>{
@@ -234,7 +240,7 @@ window.addEventListener('keydown',e=>{
     if(lite)stage.steer.add(dir);
   }
 });
-window.addEventListener('keyup',e=>{if(lite)stage.steer.delete(keys[e.key.toLowerCase()])});
+window.addEventListener('keyup',e=>{if(ready&&lite)stage.steer.delete(keys[e.key.toLowerCase()])});
 
 function connect(surface){
   surface.addEventListener('pointerdown',e=>{
@@ -284,70 +290,159 @@ function connect(surface){
 
 function show(engine){
   stage=engine;
+  if(connected)stage.set(block.values);
+  if(lite)stage.frame(0);
   connect(canvas);
+  ui.recovery.hidden=true;
   ui.gameplay.hidden=false;
-  ui.loading.hidden=true;ui.simple.hidden=!stage.ctx?.software;
+  ui.loading.hidden=true;ui.simple.hidden=conserve||!stage.ctx?.software;
   ui.restore.hidden=!lite;
   ready=true;last=0;
   document.body.dataset.mode=lite?'2d':'3d';
   document.body.dataset.ready='true';
   if(import.meta.env.DEV)window.sierra=stage;
   describe();
-  if(!attempt++)block.ready();
+  if(!connected){connected=true;block.ready()}
+  if(sound)setSound(true);
   activity();
 }
-function fallback(reason){
-  if(lite){
-    ui.error.hidden=false;document.body.dataset.error='renderer';
-    console.error(reason);return;
-  }
-  const values=block.values;
-  if(reason)console.warn('Sierra switched to 2D.',reason.message);
-  const restoreSound=sound;
-  lite=true;ready=false;lost=false;sound=false;pending=null;activity();
-  controller.abort();
-  const surface=canvas.cloneNode(false);
-  canvas.replaceWith(surface);canvas=surface;
-  try{
-    const simple=createLite(surface);
-    simple.set(values);simple.frame(0);
-    show(simple);
-    if(restoreSound)setSound(true);
-  }catch(error){fallback(error)}
+function stop(){
+  if(!controller)return;
+  clearInterval(watchdog);clearTimeout(quietTimer);
+  ready=lost=restoring=false;pending=null;waiting=0;activity();
+  controller.abort();controller=null;
+  stage=queuedControls=null;
+  const fresh=canvas.cloneNode(false);
+  canvas.replaceWith(fresh);canvas=ui.scene=fresh;
+  ui.gameplay.hidden=ui.simple.hidden=ui.restore.hidden=ui.loading.hidden=true;
+  delete document.body.dataset.ready;
+  delete document.body.dataset.mode;
+  delete document.body.dataset.story;
+  if(import.meta.env.DEV)delete window.sierra;
 }
-ui.simple.onclick=()=>fallback();
-ui.restore.onclick=()=>location.reload();
-canvas.addEventListener('webglcontextlost',e=>{
-  e.preventDefault();if(lite)return;
-  lost=true;pending=null;waiting=0;activity();
-});
-canvas.addEventListener('webglcontextrestored',()=>{
-  if(lite)return;
-  lost=false;stage?.ctx.water.invalidate();stage?.resize();waiting=0;activity();
-});
-
-// Count visible time only. Offscreen embeds may stay hidden until the
-// reader scrolls to them. A hung decode, graphics reset, or stalled
-// shader link must always lead back to a usable play surface.
-const watchdog=setInterval(()=>{
-  if(lite){clearInterval(watchdog);return}
-  if(!active()||ready&&!lost)return;
-  waiting+=.5;
-  if(waiting>=7)ui.simple.hidden=false;
-  if(waiting>=(lost?8:22))fallback(new Error(lost?'Graphics reset':'3D startup timed out'));
-},500);
-async function start(){
-  const query=new URLSearchParams(location.search);
-  if(query.has('lite')||!window.WebGL2RenderingContext)return fallback();
-  if(!canvas.getContext('webgl2',{powerPreference:'high-performance',antialias:false,alpha:false,depth:false}))return fallback();
-  block.progress(.02,'Opening Willow Cove');
+const guidance={
+  browser:'This browser does not support WebGL 2. Open Sierra in a browser with WebGL 2 to play in 3D.',
+  context:'The browser could not start WebGL 2. Check that graphics acceleration is enabled, then retry.',
+  shader:'The graphics driver could not prepare the water. Try updating your browser or graphics driver.',
+  lost:'Waiting for the graphics device to reconnect. Your view will resume automatically.',
+  slow:'3D is still loading. You can wait here or restart with lighter graphics.',
+  error:'The 3D scene was interrupted. Check your connection and try again.'
+};
+function explain(kind){
+  const slow=kind==='slow';
+  ui.problem.textContent=slow&&conserve?'3D is still loading. You can wait here or try again.':guidance[kind]||guidance.error;
+  ui.wait.hidden=!slow&&kind!=='lost';
+  ui.retry.textContent=slow&&!conserve?'Try lighter 3D':'Retry 3D';
+  ui.recovery.hidden=false;
+  ui.simple.hidden=true;
+}
+function failed(error){
+  stop();
+  if(lite){
+    ui.error.hidden=false;return;
+  }
+  // Use a fresh canvas with the default GPU and smaller targets before
+  // asking the player to intervene. A failure never opts them into 2D.
+  if(!conserve&&['shader','context'].includes(error?.kind))return start('economy');
+  block.progress(0,'Retry 3D');
+  explain(error?.kind);
+}
+function monitor(signal){
+  canvas.addEventListener('webglcontextlost',e=>{
+    e.preventDefault();
+    lost=true;ready=false;pending=null;waiting=0;activity();
+    ui.recovery.hidden=true;
+    if(stage){
+      delete document.body.dataset.ready;
+      ui.gameplay.hidden=ui.simple.hidden=true;
+      document.body.toggleAttribute('data-retrying',true);
+      ui.phase.textContent='Reconnecting 3D';
+      ui.loading.querySelector('progress').removeAttribute('value');
+      ui.loading.hidden=false;
+    }
+  },{signal});
+  canvas.addEventListener('webglcontextrestored',async()=>{
+    lost=false;waiting=0;ui.recovery.hidden=true;
+    // During startup the existing warm-up resumes on the new context.
+    if(!stage||restoring)return;
+    restoring=true;
+    try{
+      // Let Three's own listener replace its context-local caches first.
+      await new Promise(resolve=>setTimeout(resolve,0));
+      if(signal.aborted)return;
+      await stage.warmMaterials();
+      if(signal.aborted)return;
+      stage.ctx.water.invalidate();stage.resize();
+      restoring=false;
+      if(lost)return;
+      ready=true;
+      ui.recovery.hidden=ui.loading.hidden=true;
+      ui.gameplay.hidden=false;
+      ui.simple.hidden=conserve||!stage.ctx.software;
+      document.body.dataset.ready='true';
+      if(queuedControls){
+        change(queuedControls,false);
+        queuedControls=null;
+      }
+      activity();
+    }catch(error){if(!signal.aborted)failed(error)}
+  },{signal});
+  // Count visible time since the last sign of progress. A slow compile
+  // can still succeed. Never discard it just because a timer expired.
+  watchdog=setInterval(()=>{
+    if(!active()||ready&&!lost)return;
+    waiting+=.5;
+    if(waiting===(lost?8:22))explain(lost?'lost':'slow');
+  },500);
+}
+async function load3D(signal){
+  if(!window.WebGL2RenderingContext)return failed({kind:'browser'});
+  if(!canvas.getContext('webgl2',{powerPreference:conserve?'default':'high-performance',antialias:false,alpha:false,depth:false})){
+    return failed({kind:'context'});
+  }
+  monitor(signal);
   const {createSierra}=await import('./src/sierra.js');
-  if(lite)return;
+  while(lost&&!signal.aborted)await new Promise(resolve=>setTimeout(resolve,100));
+  if(signal.aborted)return;
   const engine=await createSierra(canvas,{
-    signal:controller.signal,
-    progress(value,label){ui.phase.textContent=label;ui.loading.querySelector('progress').value=value;block.progress(value,label)},
+    progressive:true,conserve,signal,
+    progress(value,label){
+      waiting=0;ui.simple.hidden=ui.recovery.hidden=true;
+      ui.phase.textContent=label;ui.loading.querySelector('progress').value=value;block.progress(value,label);
+    },
     canDraw:()=>!lost&&active()
   });
-  if(!lite)show(engine);
+  if(!signal.aborted)show(engine);
 }
-start().catch(error=>{if(!lite)fallback(error)});
+async function start(mode){
+  stop();
+  controller=new AbortController();
+  const {signal}=controller;
+  lite=mode==='2d';conserve=mode==='economy';
+  ui.recovery.hidden=ui.error.hidden=true;
+  if(lite){
+    try{
+      const {createLite}=await import('./src/lite.js');
+      if(!signal.aborted)show(createLite(canvas));
+    }catch(error){if(!signal.aborted)failed(error)}
+    return;
+  }
+  ui.loading.hidden=false;
+  document.body.toggleAttribute('data-retrying',connected);
+  ui.phase.textContent=conserve?'Starting lighter 3D':'Opening Willow Cove';
+  ui.loading.querySelector('progress').value=.02;
+  block.progress(.02,ui.phase.textContent);
+  load3D(signal).catch(error=>{if(!signal.aborted)failed(error)});
+}
+ui.wait.onclick=()=>{ui.recovery.hidden=true;waiting=0};
+ui.restore.onclick=()=>start('3d');
+ui.simple.onclick=()=>{
+  if(!ready||lite)return;
+  stage.reduceDetail();
+  conserve=true;
+  ui.simple.hidden=true;
+  repaint=true;
+};
+ui.retry.onclick=()=>start('economy');
+ui.reload.onclick=()=>start('3d');
+start(new URLSearchParams(location.search).has('lite')?'2d':'3d');

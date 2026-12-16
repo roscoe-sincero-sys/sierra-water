@@ -24,10 +24,14 @@ const halfLayer=.5*poolGrid.dy;
 const travelLimit=(halfLayer/poolGrid.dx)**2;
 const arrivals=(.75*230*(1+1000*9.81*halfLayer/101325)/12.8).toFixed(1);
 
+export function supportsFoam(renderer){
+  return !!renderer.setRenderTarget&&renderer.extensions.has('EXT_color_buffer_float');
+}
+
 export function makeFoam(ctx,uniforms,volume){
   const {renderer,low}=ctx;
   const nx=low?96:240,nz=low?1440:2880,reach=low?59:96;
-  if(!renderer.setRenderTarget || !renderer.extensions.has('EXT_color_buffer_float'))return null;
+  if(!supportsFoam(renderer))return null;
   function target(){
     const t=renderTarget(renderer,nx,nz,{depthBuffer:false,type:T.HalfFloatType,count:low?1:2});
     if(!low)t.textures[1].format=T.RGFormat;

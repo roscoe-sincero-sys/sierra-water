@@ -51,11 +51,18 @@ body[data-story=drain] #instruction{bottom:calc(var(--bottom) + 45px)}
 @keyframes gust{from{opacity:.9;transform:translate(-50%,-50%) scale(.3)}to{opacity:0;transform:translate(-50%,-50%) scale(2.2)}}
 #restore,#simple{position:absolute;z-index:2;top:12px;left:12px;font-size:12px}
 body[data-story] #restore,body[data-story] #simple{top:auto;bottom:13px;left:auto;right:12px}
-body[data-story=drain] #restore,body[data-story=drain] #simple{display:none}
+body[data-story=drain] #simple{display:none}
+body[data-story=drain] #restore{bottom:calc(var(--bottom) + 48px);right:auto;left:50%;transform:translateX(-50%);white-space:nowrap}
+body[data-story=drain][data-mode="2d"] #instruction{display:none}
 #loading{bottom:12%;padding:10px 22px;border-radius:12px}
 #loading progress{height:5px;accent-color:var(--gold)}
-body.framed #loading{display:none}
-#error{position:fixed;top:45%;left:50%;transform:translate(-50%,-50%);padding:18px;background:var(--glass);display:grid;gap:12px;text-align:center;border-radius:14px}
+body.framed:not([data-retrying]) #loading{display:none}
+#error,#recovery{position:fixed;z-index:3;top:45%;left:50%;transform:translate(-50%,-50%);padding:18px;background:#061e20f2;display:grid;gap:12px;text-align:center;border-radius:14px;border:1px solid var(--rim);width:min(360px,94vw);max-height:86vh;overflow:auto}
+#recovery p{margin:0;line-height:1.45;text-wrap:pretty}
+#recovery div{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+#recovery button{min-height:42px}
+#retry{background:var(--gold);color:#162825}
+@media(max-height:310px){#recovery{padding:10px;font-size:13px;gap:7px;top:41%}}
 @media(pointer:coarse),(hover:none),(max-width:640px){
   kbd{display:none}
   body[data-helm] #instruction{bottom:calc(var(--bottom) + 57px)}
@@ -69,7 +76,8 @@ body.framed #loading{display:none}
   #cast{min-height:41px;font-size:14px}
   #helm button{min-width:42px;min-height:44px;padding:0 11px;font-size:13px}
   #restore,#simple{font-size:11px;min-height:32px;padding:6px 10px}
-  body[data-story=race] #restore,body[data-story=race] #simple{display:none}
+  body[data-story=race] #simple{display:none}
+  body[data-story=race] #restore{bottom:calc(var(--bottom) + 50px)}
 }
 @media(max-height:275px){#hint{display:none}#transport button{min-height:32px}#result{line-height:16px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}#gust{display:none}}
