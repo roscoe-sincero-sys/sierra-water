@@ -4,6 +4,8 @@ import {createSunkenTown} from './sunken-town.js';
 import {createDrownedForest} from './drowned-forest.js';
 import {FULL,riverAxis} from './reservoir.js';
 import {rand,smooth} from './world.js';
+import {sinkHeight} from './vortex-flow.js';
+import {createSpindrift} from './vortex-drift.js';
 
 // Change the illumination at the submerged point. The water shader then
 // integrates the second optical path from the hit to the surface.
@@ -51,15 +53,17 @@ function shoal(bed){
   }
   mesh.frustumCulled=false;
   mesh.name='Trout sheltering in the old channel';
-  function update(t,y){
+  function update(t,y,swirl){
     for(let i=0;i<count;i++){
       const {phase,z,s,rng:r}=tracks[i],a=phase+t*.64,b=1.54*phase+t*.59;
-      const zz=z+1.65*Math.cos(a)+.51*Math.sin(b);
+      // During drawdown take shelter downstream of the churning water.
+      const zz=z+1.65*Math.cos(a)+.51*Math.sin(b)+Math.max(0,231-z)*smooth(0,3.5,t)*(1-smooth(17,23,t));
       const radius=1.21+smooth(-20,-9,y)*(6.3+r*10);
       const x=riverAxis(zz)+Math.sin(b)*radius;
       const floor=bed(x,zz);
-      const depth=y-floor;
-      pose.position.set(x,Math.max(y-.28-.48*r,floor+.19),zz);
+      const localY=y+sinkHeight(x,zz,swirl);
+      const depth=localY-floor;
+      pose.position.set(x,Math.max(localY-.48-.68*r,floor+.19),zz);
       pose.rotation.y=Math.atan2(Math.cos(b)*radius*.58,-1.05*Math.sin(a)+.33*Math.cos(b))+.12*Math.sin(a*19.);
       pose.scale.set(.098*s,.13*s,depth>.51?.51*s:.00001);
       if(depth<=.51)pose.scale.setScalar(0);
@@ -80,5 +84,9 @@ export function lakeReveal(ctx){
   // Rooted plants and the lake shoal in the normal scene use the original
   // shallow moraine geometry. Here their former habitat is a deep valley.
   ctx.aquatic.group.visible=false;
-  return {town,forest,basin,objects:[town.group,forest.group,fish.mesh],step(t){basin.set(t)},sync(t){fish.update(t,basin.level)}};
+  const current=createSpindrift(ctx,basin,bed);
+  return {town,forest,basin,objects:[town.group,forest.group,fish.mesh,current.group],
+    step(t){basin.set(t)},
+    sync(t){fish.update(t,basin.level,basin.swirl);current.update(t)}};
+
 }

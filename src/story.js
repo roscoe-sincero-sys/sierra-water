@@ -2,7 +2,7 @@ import {clamp} from './world.js';
 import {lakeReveal} from './lake-reveal.js';
 import {paperRace,releaseTime} from './regatta.js';
 import {cycleLength,levelTime} from './reservoir.js';
-import {revealTrack,raceTrack} from './film-track.js';
+import {revealTrack,revealCuts,raceTrack} from './film-track.js';
 import {solarPosition} from './solar.js';
 
 const sideLight=solarPosition(52,38);
@@ -13,7 +13,7 @@ const rank=n=>n+((n%100>=11&&n%100<=13)?'th':({1:'st',2:'nd',3:'rd'}[n%10]||'th'
 export function createStory(ctx,feature){
   const {params,camera}=ctx;
   const isRace=feature==='race',duration=isRace?25:cycleLength;
-  const cuts=isRace?[3.8,7.75,11.8,16.5,18.7,21.75]:[6.4,11.35,14.3,19.2];
+  const cuts=isRace?[3.8,7.75,11.8,16.5,18.7,21.75]:revealCuts;
   const scene=isRace?paperRace(ctx):lakeReveal(ctx);
   let t=0,lastCut=-1,lastPuff=-1,opening=0;
   const show={...scene,active:false,duration,feature,cuts,wide:false,distance:1,orbit:0,
@@ -28,7 +28,7 @@ export function createStory(ctx,feature){
     setLevel(fraction){
       if(isRace||!Number.isFinite(fraction))return;
       this.pause(true);this.wide=true;
-      this.seek(levelTime(fraction,s=>scene.basin.sample(s)/scene.basin.limit));
+      this.seek(fraction>=1?0:levelTime(fraction,s=>scene.basin.sample(s)/scene.basin.limit));
     },
     get status(){
       if(isRace){
@@ -56,6 +56,7 @@ export function createStory(ctx,feature){
       for(const o of scene.objects)o.visible=value;
       if(!value){
         scene.basin?.set(0);
+        if(!isRace)ctx.audio?.pauseVortex?.();
         params.solar=null;
         delete params.sunX;delete params.sunY;
         ctx.aquatic.group.visible=true;
@@ -75,7 +76,7 @@ export function createStory(ctx,feature){
       this.dirty=true;
       ctx.invalidate();
     },
-    pause(setting){this.paused=!!setting},
+    pause(setting){this.paused=!!setting;if(setting&&!isRace)ctx.audio?.pauseVortex?.()},
     reset(){
       lastCut=lastPuff=-1;opening=0;
       this.orbit=0;this.distance=1;
@@ -92,12 +93,12 @@ export function createStory(ctx,feature){
       }
       // The two surface shots are in morning backlight. Direct sun
       // reaches the valley floor in the middle of the time lapse.
-      const lit=!isRace&&(this.wide||cut>0&&cut<4);
+      const lit=!isRace&&(this.wide||cut>0&&cut<revealCuts.length);
       params.solar=lit?sideLight:null;
       params.sunX=isRace?.418:-.31;params.sunY=isRace?.532:.347;
       if(opening&&t>=releaseTime){this.nudge(opening);opening=0}
       scene.step(t);
-      const pose=this.poseOverride??(isRace?raceTrack(t,scene.race.boats[0],this.wide):revealTrack(t,scene.basin.level,this.wide));
+      const pose=this.poseOverride??(isRace?raceTrack(t,scene.race.boats[0],this.wide):revealTrack(t,scene.basin.level,this.wide,camera.aspect));
       let [x,y,z,u,v,w,fov]=pose;
       const dx=(x-u)*this.distance,dz=(z-w)*this.distance;
       x=u+dx*Math.cos(this.orbit)-dz*Math.sin(this.orbit);

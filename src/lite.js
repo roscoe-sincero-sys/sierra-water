@@ -2,10 +2,18 @@
 // The three static plates are painted on a resize or a change of view.
 // The moving shoreline, boats, glints and ripples share one map in between.
 import {createLakeAudio} from './lake-audio.js';
+import {createVortexAudio} from './vortex-audio.js';
+import {vortexStrength} from './vortex-flow.js';
+import {drawLiteVortex} from './lite-vortex.js';
 import {rand,noise,center,width,smooth,clamp} from './world.js';
 import {MAX_DROP,drawSpan,cycleLength,levelTime} from './reservoir.js';
 
 const {sin,cos,abs,PI,sqrt,exp}=Math, tau=2*PI;
+// Keep all the plates on the CPU. Even one GPU-backed drawImage source
+// can move thousands of little foam marks onto a software GL driver.
+function pixels(node,alpha=true){
+  return node.getContext('2d',{alpha,willReadFrequently:true});
+}
 function polygon(c,ink,...p){
   c.beginPath();c.moveTo(p[0],p[1]);
   for(let i=2;i<p.length;i+=2)c.lineTo(p[i],p[i+1]);
@@ -123,7 +131,7 @@ function craft(c,x,y,yaw,kayak,t,strokePower){
 
 function paper(red){
   const s=document.createElement('canvas');s.width=64;s.height=42;
-  const c=s.getContext('2d');c.translate(32,22);
+  const c=pixels(s);c.translate(32,22);
   spot(c,'#08283998',1,9,23,6);
   polygon(c,red?'#b22d24':'#96866c',-30,-7,30,-7,0,7);
   polygon(c,red?'#fe5138':'#fff9dc',-18,3,1,-19,14,3);
@@ -135,7 +143,7 @@ function paper(red){
 }
 
 export function createLite(canvas){
-  const c=canvas.getContext('2d',{alpha:false});
+  const c=pixels(canvas,false);
   const steer=new Set(),waves=[],wake=[],nudges=[],sheet=paper(false),scarlet=paper(true);
   const settings={light:'morning',wind:50,clarity:100,flow:60,polar:false};
   let scene='cove',story=null,W=0,H=0,k=1,t=0,dusk=false,river=false;
@@ -165,7 +173,7 @@ export function createLite(canvas){
   function plate(){
     const node=document.createElement('canvas');
     node.width=canvas.width;node.height=canvas.height;
-    const a=node.getContext('2d');a.scale(k,k);
+    const a=pixels(node);a.scale(k,k);
     return a;
   }
   function paintWater(){
@@ -173,7 +181,7 @@ export function createLite(canvas){
     // a dark meandering channel. Computed once, never per animation tick.
     const a=document.createElement('canvas');
     const w=a.width=Math.ceil(W*.67),h=a.height=Math.ceil(H*.67);
-    const q=a.getContext('2d'),img=q.createImageData(w,h),p=img.data;
+    const q=pixels(a,false),img=q.createImageData(w,h),p=img.data;
     const clear=settings.clarity/100, noon=settings.light==='noon';
     const basin=dusk?[28,44,66]:noon?[6,78,101]:[8,62,77];
     const shelf=dusk?[88,115,123]:[33,148,149];
@@ -320,7 +328,7 @@ export function createLite(canvas){
   }
   function storyState(){
     return {duration:scene==='race'?25:cycleLength,time:0,paused:false,
-      pause(v){this.paused=v},
+      pause(v){this.paused=v;if(v)vortexAudio?.stop()},
       seek(s){
         this.time=clamp(s,0,this.duration);
         while(nudges.length&&nudges[nudges.length-1].time>this.time)nudges.pop();
@@ -343,7 +351,7 @@ export function createLite(canvas){
       get fullness(){return 1-depth()},
       setLevel(fraction){
         this.pause(true);
-        this.seek(levelTime(fraction,t=>smooth(drawSpan[0],drawSpan[1],t)));
+        this.seek(fraction>=1?0:levelTime(fraction,t=>smooth(drawSpan[0],drawSpan[1],t)));
       },
       get status(){
         if(scene==='drain')return depth()?(depth()*MAX_DROP).toFixed(1)+' m down':'Full lake';
@@ -353,6 +361,7 @@ export function createLite(canvas){
     };
   }
   function start(){
+    vortexAudio?.stop();
     waves.length=wake.length=nudges.length=0;speed=0;steer.clear();rank=1;
     story=scene==='race'||scene==='drain'?storyState():null;
     const moored=scene==='cove',y=moored?dock.y+35:H*.61;
@@ -516,7 +525,7 @@ export function createLite(canvas){
   }
   // The fallback uses the same recordings. Pair the stroke with the
   // rendered blade angle, including a side change across a slow frame.
-  let ac,master,voice,enabled=false,previousSide=0,suspend;
+  let ac,master,voice,vortexAudio,enabled=false,previousSide=0,suspend;
   const audio={setEnabled(value){
     if(value&&!ac){
       const Audio=window.AudioContext||window.webkitAudioContext;
@@ -524,17 +533,23 @@ export function createLite(canvas){
       ac=new Audio();master=ac.createGain();master.gain.value=0;
       master.connect(ac.destination);
       voice=createLakeAudio(ac,master);
+      vortexAudio=createVortexAudio(ac,master);
     }
     if(!ac)return false;
     enabled=!!value;clearTimeout(suspend);previousSide=0;
     if(enabled)ac.resume().catch(()=>{});
-    else suspend=setTimeout(()=>{if(!enabled)ac.suspend().catch(()=>{})},370);
+    else {
+      vortexAudio.stop();
+      suspend=setTimeout(()=>{if(!enabled)ac.suspend().catch(()=>{})},370);
+    }
     master.gain.setTargetAtTime(enabled?.76:0,ac.currentTime,.055);
     return enabled;
   },get ready(){return voice?.ready}};
   function shoreline(){
     const v=clamp(abs(speed)/73,0,1.1);
     voice.ambienceLevel((.108+v*.053)*(1-.77*depth()));
+    if(scene==='drain'&&!story.paused)vortexAudio.update(story.time,vortexStrength(story.time),0,16);
+    else vortexAudio.stop();
     const angle=sin(t*5.1);
     const side=scene==='kayak'&&abs(angle)>.47?Math.sign(angle):0;
     if(side===previousSide)return;
@@ -555,10 +570,9 @@ export function createLite(canvas){
       if(waves[i].age>2.19)waves.splice(i,1);
     }
     const d=depth(),path=d?waterShape(d):shore;
-    // The opaque forest masks the fixed shoreline. Apply a geometric
-    // clipping path only for moving water during the drain sequence.
+    // Paint all the glints and foam together, without paying for the
+    // long bank clipping path at every single stroke.
     c.save();
-    if(d){c.drawImage(bed,0,0,W,H);c.clip(path)}
     c.drawImage(water,0,0,W,H);
     if(d){
       c.strokeStyle='#699c7f6b';c.lineWidth=39;c.stroke(path);
@@ -566,10 +580,25 @@ export function createLite(canvas){
       c.strokeStyle='#bfe0b19e';c.lineWidth=6;c.stroke(path);
     }
     shimmer(story?story.time:t);
+    if(scene==='drain'){
+      const strength=vortexStrength(story.time);
+      if(strength>0||story.time<1||story.time>21.4){
+        // Anchor the eye in the old channel. Let the moving shoreline
+        // mask the outer arms and contract the mouth with the wet span.
+        const y=.48*H,x=(xAt(y,0,1)+xAt(y,1,1))*.5;
+        const span=xAt(y,1,d)-xAt(y,0,d);
+        const radius=Math.min(.47*H,span*(.54+.42*d));
+        drawLiteVortex(c,x,y,radius,story.time,strength,dusk,scarlet);
+      }
+    }
     if(scene==='race')race(true);
     if(scene==='cruise'||scene==='kayak'){drive(step);trails()}
     c.restore();
     if(d){
+      // One inverse mask covers the dry part of the lake with its bed.
+      const dry=new Path2D(path);
+      dry.rect(-1,-1,W+2,H+2);
+      c.save();c.clip(dry,'evenodd');c.drawImage(bed,0,0,W,H);c.restore();
       c.lineWidth=14;c.strokeStyle='#33221e39';c.stroke(path);
       c.lineWidth=1.4;c.strokeStyle='#dcedd0ba';c.stroke(path);
     }

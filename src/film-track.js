@@ -5,26 +5,41 @@ const flight=(a,b,t)=>tween(a,b,.65*t+.35*t*t*(3-2*t));
 
 // Positions and targets are in metres. Only the race rig is relative.
 // It follows the actual boat's trajectory, never the other way round.
-export function revealTrack(t,y,wide=false){
-  if(wide)return [13,15,185,-5,y*.45-6.4,228,53];
-  if(t+1e-8<6.4){
-    const f=t/6.4;
-    return flight([7.2,-3.85,190,-4.8,-6.72,231,51],[2.4,5.3,194,-4,-11.2,228,49],f);
+export const revealCuts=[3.8,7.3,12,14.9,19.2];
+export function revealTrack(t,y,wide=false,aspect=16/9){
+  // Follow the receding water instead of pointing a fixed camera at
+  // the shoreline. The rising last shot returns to the opening frame.
+  const x=23.25,z=218.25;
+  const opening=[31,y+6.9,198.5,x-3.1,y-.29,z+3,50];
+  // On a tall screen the starboard rail and then the eye would
+  // otherwise disappear past opposite edges of the frame.
+  const phone=clamp((1.14-aspect)/.58,0,1);
+  if(wide)return [16,20+6*phone,192,9+phone*2.3,y-2.1,222,57];
+  if(t+1e-8<3.8){
+    return flight(opening,[33.6,y+17,209.9,x-1,y-2.8,z+.9,48],t/3.8);
   }
-  if(t+1e-8<11.35){
-    const f=(t-6.4)/4.95;
-    const p=flight([15.2,-2.4,205,-3.5,-11.25,226,46],[6.8,-5.8,207.25,-3.7,-15.35,224,47],f);
-    return p;
+  if(t+1e-8<7.3){
+    const f=(t-3.8)/3.5;
+    const a=-.68+.85*f,d=8.3-4.1*f;
+    const sweep=Math.sin(Math.PI*f);
+    const tx=x-.57+phone*(.23+1.21*sweep+.58*f);
+    const tz=z+.34-phone*(2.36*(1-f*f)*(1-.57*f)+.42);
+    return [x+Math.cos(a)*d,y+10.5+3.5*f,z+Math.sin(a)*d,tx,y-2.2-.81*phone,tz,49];
   }
-  if(t+1e-8<14.3){
-    const f=(t-11.35)/2.95;
-    return flight([-1.45,-12.86,205,-10.2,-17.5,205.7,51],[-1.2,-12.95,198.7,-10.9,-17.66,205.5,47],f);
+  if(t+1e-8<12){
+    const f=(t-7.3)/4.7;
+    const pose=flight([22,y+24,209.1,20,y-2.25,219,50],[21,11.8,191.3,6.6,y+.83,222.3,53],f);
+    pose[3]+=phone*(1.1+4.05*Math.sin(Math.PI*f));
+    return pose;
+  }
+  if(t+1e-8<14.9){
+    return flight([9.1,-7.8,210,-4.5,-14.7,226.6,48],[5.35,-9.8,211.62,-4,-15.56,226.,46],(t-12)/2.9);
   }
   if(t+1e-8<19.2){
-    const u=(t-14.3)/4.9;
+    const u=(t-14.9)/4.3;
     return flight([23.4,3.2,210,-5.3,-16.9,226.4,54],[7.2,27.4,191,0,-15.5,228,56],u);
   }
-  return flight([1.1,5.7,194,-4,-11.32,227.9,48],[7.2,-3.85,190,-4.8,-6.72,231,51],clamp((t-19.2)/3.8,0,1));
+  return flight([1.1,5.7,194,-4,-11.32,227.9,48],opening,clamp((t-19.2)/3.8,0,1));
 }
 export function raceTrack(t,b,wide=false){
   const x=b.x,z=b.z,y=level(z);

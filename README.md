@@ -11,6 +11,12 @@ A real-time river and lake for Three.js games. Follow a clear mountain stream in
 
 [Try the interactive block on Patch](https://patch.gg/rehan/sierra-water) · [How the model works](MODEL.md) · [Credits](CREDITS.md)
 
+## Follow the red boat
+
+Choose **Drain the lake** or press **6**. A whirlpool forms in the old river channel and takes the red paper boat under. As the level drops, roofs, a bell tower and the old road emerge. The 23-second sequence includes the refill. Turn on **Sound** to hear the current build and recede.
+
+Moving the lake slider pauses the sequence. In 3D, use **Follow** to return from the overhead view to the close-up. Press **Play** to continue. To try a different route with the red boat, choose **Race 1,000 boats** or press **7**.
+
 ## Play locally
 
 Use Node 22.12 or newer and npm. The 3D view uses WebGL 2 and benefits from hardware acceleration. The example uses Three.js r180 and Vite. Everything needed at runtime ships with the build.
@@ -31,7 +37,7 @@ Open the local address Vite prints. Run `npm test` for the numerical and gamepla
 | Drag, pinch or Shift + scroll | Look around and zoom the 3D camera. Scroll normally or swipe up over the water to reach the Patch activities |
 | Tap the water | Make a ripple |
 | 1–5 | Willow Cove, river mouth, open lake, kayak or runabout |
-| 6 | Drain the lake. Drag the slider toward Low or Full to set the water level |
+| 6 | Drain the lake. Follow the red boat into the whirlpool or drag toward Low or Full to set the water level |
 | 7 | Race 1,000 paper boats. Use the arrows beside **Nudge red boat**, tap either side of the water or press ← / → |
 | Space / V | Pause or play a time lapse or race. V switches between tracking and overhead cameras in 3D |
 | WASD / Q and E | In the free views, move the camera and adjust height |

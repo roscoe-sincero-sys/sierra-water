@@ -88,6 +88,10 @@ function readout(){
   ui.nudges.hidden=stage.scene!=='race'||s.paused||s.finished;
   ui.view.textContent=s.wide?'Follow':'Wide';
   if(stage.scene==='drain'){
+    const hint=s.paused&&s.time<s.duration
+      ?(s.wide&&!lite?'Play to resume · Follow for close-up':'Play to resume · Drag to set level')
+      :'Drag the slider to drain or refill';
+    if(ui.hint.textContent!==hint)ui.hint.textContent=hint;
     if(!s.dirty)ui.waterline.value=String(100*s.fullness);
     ui.waterline.setAttribute('aria-valuetext',s.status);
   }

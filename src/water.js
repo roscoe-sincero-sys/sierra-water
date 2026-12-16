@@ -1,3 +1,6 @@
+import {outletTiles} from './vortex-mesh.js';
+import {sinkUniforms,sinkVertex,sinkFragment} from './vortex-shader.js';
+import {sinkHeight} from './vortex-flow.js';
 import {wakeDetail} from './wake-detail.js';
 import {lakeSwell,lakeSwellGLSL,crossingContact} from './lake-swell.js';
 import {createSkyline} from './snell.js';
@@ -298,6 +301,7 @@ const shared = /* glsl */`
   varying vec4 vClip, vMirror, vProfile;
   varying vec3 vWorld, vPlane;
   varying vec2 vGrid;
+  ${sinkUniforms}
 `;
 
 const vertexShader = shared + /* glsl */`
@@ -345,6 +349,7 @@ const vertexShader = shared + /* glsl */`
   ${gravityGLSL}
   ${lakeSwellGLSL}
   ${swashGLSL}
+  ${sinkVertex}
   uniform vec2 deltaGrid;
   void main() {
     vec4 hydro = flowAt(uv);
@@ -544,6 +549,7 @@ const vertexShader = shared + /* glsl */`
     #ifdef RESERVOIR
       stage.x-=lakeDrop*smoothstep(164.,191.,position.z);
       world.y-=lakeDrop*smoothstep(164.,191.,position.z);
+      pullSurface(world,vPlane);
     #endif
     vWorld = world;
     float exposure=z>135.?mix(profile.y,sectionData.x,headSea):profile.y;
@@ -1124,6 +1130,7 @@ const fragmentShader = shared + /* glsl */`
   float flowGain(float k,float amount) {
     return 1.+amount*(.861892*inversesqrt(1.-2.*k*(1.-k))-1.);
   }
+  ${sinkFragment}
   vec3 shadeRiver(vec2 screen) {
     if (mode == 2) {
       // Keep the diagnostic grain / morphology palette visible on the bed.
@@ -1196,6 +1203,9 @@ const fragmentShader = shared + /* glsl */`
     waves.rgb=.5+(waves.rgb-.5)*gain;
     swirls.rgb=.5+(swirls.rgb-.5)*gain;
     vec4 trail=wavelet(st);
+    #ifdef RESERVOIR
+      trail.rg+=sprayHere.xy;
+    #endif
     if(stoneCount>0)trail.rg+=stoneSlope(st);
     // Offset the fine layer by a quarter turn. Its fastest blend now
     // coincides with a single undiluted sample in the broader layer.
@@ -1581,7 +1591,13 @@ const fragmentShader = shared + /* glsl */`
   void main() {
     if(waterline && distance(cameraPosition,vWorld)<${portRadius.toFixed(4)})discard;
     interfaceTag=waterline&&!gl_FrontFacing?.13:.43;
+    #ifdef RESERVOIR
+      intakeFilm();
+    #endif
     vec3 colour=shadeRiver(.5 + .5*vClip.xy / vClip.w);
+    #ifdef RESERVOIR
+      colour=foldContact(shadeIntake(colour));
+    #endif
     gl_FragColor=vec4(colour,interfaceTag);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -1658,7 +1674,11 @@ export function createWater(ctx) {
   });
   // Sample the same filtered depth attachment as trees and granite. On
   // High four bilinear comparisons reproduce the software PCF kernel.
+  const drainTiles=sim.reservoir?outletTiles(low):null;
   if(sim.reservoir){
+    uniforms.foldPose={value:new THREE.Vector4(0,0,0,0)};
+    uniforms.intakeEye={value:new THREE.Vector4(0,0,0,1)};
+    uniforms.intake={value:new THREE.Vector2(0,0)};
     uniforms.lakeDrop=sim.reservoir.drop;
     material.defines.RESERVOIR=1;
   }
@@ -1682,6 +1702,7 @@ export function createWater(ctx) {
       const coarse=low?reach(start,end,spacing*2.22,36,sheetSpacing*1.6):detailed;
       reaches.add(segment,span,coarse,36);
       group.add(segment);
+      if(end>=202&&start<=240)drainTiles?.add(segment);
       if(end===TOE)sheet=segment;
       if(start===30)rapidBed=detailed;
     }
@@ -1703,6 +1724,12 @@ export function createWater(ctx) {
   const crowns=makeCrowns(ctx,uniforms,aeration,group,crestAt);
   scene.add(group);
   function update(dt,time) {
+    const swirl=sim.reservoir?.swirl;
+    if(drainTiles){
+      uniforms.foldPose.value.set(0,0,0,0);
+      uniforms.intake.value.set(swirl?.clock||0,swirl?.strength||0);
+      if(swirl?.strength>0)uniforms.intakeEye.value.set(swirl.x,swirl.z,swirl.depth,swirl.radius);
+    }
     uniforms.rapidCamera.value=!!ctx.chute;
     uniforms.submerged.value=!!ctx.submerged;
     uniforms.waterline.value=!!ctx.waterline;
@@ -1770,6 +1797,7 @@ export function createWater(ctx) {
   function setMoving(moving) {
     uniforms.moving.value = moving;
     reaches.update(moving,sim.surging,wind.height?(params.wind??1):0);
+    drainTiles?.apply(uniforms.intake.value.y>0);
     // Flow and bed surveys still draw the complete hydraulic surface.
     // A mode switch at rest can leave the camera and draw range intact.
     sheet.visible=uniforms.mode.value!==0 && sheet.geometry.drawRange.count>0;
@@ -1817,7 +1845,7 @@ export function createWater(ctx) {
   }
   function surfaceAt(x,z,s=sim.sample(x,z,probe,true),lead=0){
     const dx=x-center(z),half=width(z),fade=shoreGain(dx,half,z);
-    const base=crestAt(x,z,s,lead,fade);
+    const base=crestAt(x,z,s,lead,fade)+sinkHeight(x,z,sim.reservoir?.swirl);
     if(params.wind===0||fade===0)return base;
     const t=uniforms.clock.value+lead;
     const back=turn.at(lead);
@@ -1843,7 +1871,7 @@ export function createWater(ctx) {
   const reflects=mesh=>mesh.visible&&mesh.material===material;
   return {group,get mirrorVisible(){return group.children.some(reflects);},get rapids(){return ctx.chute?rapid:null;},volume,update,setMoving,invalidate,splash:stones.splash,clearStones:stones.clear, atlas:surface, wind, shoal, lake, crossing, headSea:turn.headSea, cloud, primaryAt, surfaceAt, crestAt, refine, packetUniform:packets.uniform,
           stir:(...args)=>stirPatch(sim,...args),
-          wakeMap:local.map, wakeRegion:local.region, wakeResidual:local.residual, hullPose:uniforms.hullPose,
+          wakeMap:local.map, wakeRegion:local.region, wakeResidual:local.residual, hullPose:uniforms.hullPose, foldPose:uniforms.foldPose,
           motor:uniforms.motor,discharge:uniforms.discharge,inspectWake:local.inspect,
           inspectFoam:aeration?.inspect, clearFoam};
 }

@@ -1,3 +1,4 @@
+import {vortexState} from './vortex-flow.js';
 // A flooded glacial valley. The former river hugs the east side of the
 // settlement. All measurements and shoreline intersections use metres.
 import {ground,level,center,width,smooth,noise,clamp} from './world.js';
@@ -126,7 +127,7 @@ function gateTime(f){
 export function createReservoir(){
   const drop={value:0};
   let table;
-  const state={bed:lakeBed,drop,limit:MAX_DROP,
+  const state={bed:lakeBed,drop,limit:MAX_DROP,swirl:vortexState(0,0),
     attach(geometry){table=measureBasin(geometry)},
     get table(){return table},
     get level(){return FULL-drop.value},
@@ -139,7 +140,7 @@ export function createReservoir(){
       if(time<=fill)return MAX_DROP;
       return table.fillAt(gateTime((time-fill)/(close-fill)));
     },
-    set(time){drop.value=state.sample(time);return drop.value}
+    set(time){drop.value=state.sample(time);vortexState(time,drop.value,state.swirl);return drop.value}
   };
   return state;
 }

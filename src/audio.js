@@ -1,4 +1,6 @@
 import {createLakeAudio} from './lake-audio.js'
+import {createVortexAudio} from './vortex-audio.js'
+import {vortexState} from './vortex-flow.js'
 import { ZMIN, ZMAX, LIP, width, center, level, clamp, smooth, noise, rand, rocks } from './world.js'
 import { fallImpacts } from './landings.js'
 import { poolGrid } from './plunge.js'
@@ -235,11 +237,11 @@ export function createAudio(ctx) {
   let ac, bus, air, immersedSend, master, waterFilter, suspendTimer, enabled = false, below = false
   let last = -1, nextField = 0, nextBird = 0, nextRipple = 0, nextTap = 0
   let nextBow = 0, nextStone = 0, entry = 0, head = NaN
-  const plume = {}, previous = { t: -1 }
+  const plume = {}, previous = { t: -1 }, vortexEye = {}
   let immersed = false, lastSide = 0, bladePan = 0, nextCatch = 0
   const random = rand(496239)
   const field = [], sample = {}
-  let lakeVoice, previousWet = 0
+  let lakeVoice, vortex, previousWet = 0
   const splashes = {}, craft = {}
   const weather = []
   const banks = new Map()
@@ -387,6 +389,8 @@ export function createAudio(ctx) {
     for (const kind of ['drops', 'lap', 'splash'])
       splashes[kind] = Array.from({ length: 4 }, () => impact(ac, random, kind))
 
+    vortex = createVortexAudio(ac,bus,[rumble,gurgle,rush,foam],splashes.lap)
+
     // The paired sources give short-wave spray a broad stereo image.
     // Keep the low thump of the basin more correlated between ears.
     function emitter(buffer, type, lateral, offset, volume, cutoff, spread = 0, landing) {
@@ -431,6 +435,7 @@ export function createAudio(ctx) {
     clearTimeout(suspendTimer)
     if (!on) {
       lakeVoice.release(0,true)
+      vortex.stop()
       immersed = false
       previousWet = nextCatch = 0
     }
@@ -764,6 +769,13 @@ export function createAudio(ctx) {
       fade(air.gain, below ? .55 : 1, .05)
       fade(immersedSend.gain, below ? .58 : 0, .05)
     }
+    const show=ctx.feature
+    if(show?.active&&show.feature==='drain'&&!show.paused&&!params.paused){
+      const eye=vortexState(show.time,sim.reservoir?.drop?.value??0,vortexEye)
+      const {pan,distance}=locate(eye.x,waterline(eye.z)-.2*eye.depth,eye.z)
+      const axes=camera.matrixWorld.elements
+      vortex.update(show.time,eye.strength,pan,distance,Math.atan2(axes[2],axes[0]),eye.clock)
+    }else vortex.stop()
     vehicle(now)
     const storm = clamp(params.storm ?? 0, 0, 1)
     const lake = smooth(140, 176, camera.position.z)
@@ -773,5 +785,5 @@ export function createAudio(ctx) {
     }
     if (now >= nextRipple) ripples(now, lake, storm)
   }
-  return { setEnabled, update, splash, get ready(){return lakeVoice?.ready}, get recorded(){return !!lakeVoice?.recorded} }
+  return { setEnabled, update, splash, pauseVortex(){vortex?.stop()}, get ready(){return lakeVoice?.ready}, get recorded(){return !!lakeVoice?.recorded} }
 }

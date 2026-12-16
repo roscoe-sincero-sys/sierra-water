@@ -45,6 +45,14 @@ Run `npm test` after a change. The suite exercises sediment budgets, shoreline c
 
 [The reservoir](src/reservoir.js) integrates positive water depth over each triangular patch of the lakebed, including partially flooded triangles. A table of stored volume versus depth supports an outlet law of `Q = Cd A sqrt(2 g H)`. Draining the basin through the model outlet takes roughly 1.8 hours. The scene compresses that interval into 11 seconds. Refill uses an eased volume curve. This is a level-pool approximation with a tapered inlet and a separate remnant channel. The model does not solve a collapsing flow front or account for the volume of individual buildings.
 
+### Whirlpool
+
+The outlet sits in the drowned river channel, east of the village. [The flow model](src/vortex-flow.js) assigns the surface layer an inward speed `A r / (r² + b)` and a tangential speed `K r / (r² + b)` near the outlet. Here `A = 8.3 m²/s`, `K = 27.4 m²/s` and `b = 4.35 m²`. The finite core bounds both velocities. Integrating the opening of the gate gives a local clock. For a floating parcel, `r²/2 + b log(r)` decreases linearly on that clock and `theta + (K/A) log(r)` stays constant. This lets the red boat and branches retrace their paths when you move the slider backwards.
+
+The [water shader](src/vortex-shader.js) depresses the surface by up to 10.4 metres, changes its normal and transports foam around the moving centre. [Extra triangles](src/vortex-mesh.js) resolve the steep walls near the eye, with a wider spacing on mobile. [The floating objects](src/vortex-drift.js) sample the same surface to pitch and roll with it. The lighter illustrated fallback projects the red boat along the same spiral in 2D.
+
+The local funnel uses a pressure-inspired profile with travelling ripples and a finite central depression. The time lapse controls the mean water level separately. The volume readout comes from the level-pool calculation and excludes that local deformation. The sequence is a game approximation, with accelerated drainage, separately timed circulation and an authored refill. It does not simulate a three-dimensional drain pipe or predict a real dam release.
+
 ## Paper boat race
 
 [The 60 Hz race solver](src/regatta-flow.js) samples the river velocity and local turning rate at each hull. Keel contacts, bank clearance, buoyancy, pressure and a player-controlled lateral impulse affect the red boat. A spatial hash limits contact checks to nearby hulls. Finishing order uses interpolated bow crossings, even if two boats cross between consecutive display frames. The initial seed and lane are reproducible. A different flow or a nudge can change the result. [Folded paper geometry](src/regatta-boats.js) is instanced across the fleet.
@@ -52,3 +60,5 @@ Run `npm test` after a change. The suite exercises sediment budgets, shoreline c
 ## Field sound
 
 The kayak gates the catch and release on measured blade immersion, with separate thresholds to prevent chatter. A shuffled set of recordings gives each stroke a different texture. Hull speed, blade position and camera bearing affect the gain and stereo image. [Recording notes](WATER-AUDIO.md) describe the sources and extraction. The 2D fallback uses its illustrated paddle phase.
+
+[The whirlpool sound](src/vortex-audio.js) follows the gate, the position of the eye and the camera. Pausing the story, muting the sound or leaving the activity fades the vortex out.
