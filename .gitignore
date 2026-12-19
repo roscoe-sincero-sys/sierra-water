@@ -9,3 +9,6 @@ dist/
 coverage/
 *.mp4
 *.zip
+
+# Patch block helper: download from https://patch.gg/patch-block.js (not redistributed)
+patch-block.js

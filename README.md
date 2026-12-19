@@ -5,6 +5,10 @@ engine: three.js
 
 # Sierra Water
 
+> **This repository is an unofficial mirror.** It is not where the original is developed. Sierra Water is by [Rehan](https://patch.gg/@rehan). Get the original source code and the live block from [patch.gg/rehan/sierra-water](https://patch.gg/rehan/sierra-water) (git: `https://git.patch.gg/rehan/sierra-water.git`). Report problems and send contributions there.
+>
+> What's different in this mirror: Patch's block messaging helper, `patch-block.js`, has been removed because its license doesn't allow redistribution. See [Get the Patch helper](#get-the-patch-helper). The notes in this README and in [CREDITS.md](CREDITS.md) were updated to match. The code and art are unchanged.
+
 A real-time river and lake for Three.js games. Follow a clear mountain stream into a pine-lined cove, paddle across a submerged gravel bar or watch a boat wake catch the evening sun. The same water field drives the moving bed, hull motion and surface shading.
 
 ![A wooden runabout crossing Mirror Lake at sunset](shots/evening.jpg)
@@ -23,8 +27,13 @@ Use Node 22.12 or newer and npm. The 3D view uses WebGL 2 and benefits from hard
 
 ```sh
 npm ci
+curl -o patch-block.js https://patch.gg/patch-block.js
 npm run dev
 ```
+
+### Get the Patch helper
+
+`demo.js` imports `./patch-block.js`, which is Patch's block messaging helper. It isn't included here, because [CREDITS.md](CREDITS.md) excludes it from this project's licenses. Download the official copy from [https://patch.gg/patch-block.js](https://patch.gg/patch-block.js) and save it to the repo root beside `index.html`, as the command above does. Git ignores it. The original repo at [patch.gg/rehan/sierra-water](https://patch.gg/rehan/sierra-water) has the copy the author used. The engine under `src/` doesn't need the helper.
 
 Open the local address Vite prints. Use Node 24 or newer for `npm test` so the half-float tests can use `Float16Array`. Run `npm run build` then `npm run preview` to try the production build.
 
@@ -109,4 +118,4 @@ The scene switches detail at launch based on screen size, browser capabilities a
 
 ## Licensing
 
-Original source is under [MIT](LICENSE). Original art and captures are [CC BY 4.0](licenses/cc-by-4.0.txt). Poly Haven maps are CC0. Retain the [third-party notices and attribution](CREDITS.md). The official Patch messaging helper is for the demo page.
+Original source is under [MIT](LICENSE). Original art and captures are [CC BY 4.0](licenses/cc-by-4.0.txt). Poly Haven maps are CC0. Retain the [third-party notices and attribution](CREDITS.md). The Patch messaging helper isn't included here and isn't covered by these licenses. [Get it from Patch](#get-the-patch-helper). This repository is an unofficial mirror. The original is at [patch.gg/rehan/sierra-water](https://patch.gg/rehan/sierra-water).
